@@ -1,0 +1,5 @@
+# Profile "demo": loads the synthetic ECOMMERCE dataset at startup (replacing any previous copy).
+# Never enable in production. See docs/demo-dataset.md.
+reqpilot:
+  demo:
+    load-on-startup: true
