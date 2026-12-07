@@ -1,0 +1,22 @@
+spring:
+  ai:
+    model:
+      chat: none
+      embedding: none
+      image: none
+      moderation: none
+      decision: none
+      audio:
+        speech: none
+        transcription: none
+
+    vectorstore:
+      type: none
+
+    chat:
+      client:
+        enabled: false
+
+  docker:
+    compose:
+      enabled: false

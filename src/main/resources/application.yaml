@@ -1,3 +1,31 @@
 spring:
   application:
     name: reqpilot-ai
+
+  ai:
+    model:
+      chat: openai
+      embedding: openai
+      image: none
+      moderation: none
+      decision: none
+      audio:
+        speech: none
+        transcription: none
+
+    openai:
+      api-key: ${DIAL_API_KEY}
+      base-url: ${DIAL_BASE_URL}
+
+      chat:
+        options:
+          model: ${DIAL_CHAT_MODEL:anthropic.claude-sonnet-5-5}
+
+      embedding:
+        options:
+          model: ${DIAL_EMBEDDING_MODEL:text-embedding-3-small-1}
+
+    vectorstore:
+      pgvector:
+        initialize-schema: false
+        dimensions: 1536
