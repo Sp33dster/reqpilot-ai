@@ -15,6 +15,7 @@ spring:
     locations: classpath:db/migration
 
   ai:
+    # Only chat and embedding are used. Every other model type is disabled.
     model:
       chat: openai
       embedding: openai
@@ -25,17 +26,31 @@ spring:
         speech: none
         transcription: none
 
+    # EPAM AI DIAL through Spring AI's OpenAI client (see integration.dial.DialConfiguration).
+    # Base URL and API key come from reqpilot.dial.* (validated), not from spring.ai.openai.*.
     openai:
-      api-key: ${DIAL_API_KEY}
-      base-url: ${DIAL_BASE_URL}
-
+      # DIAL uses Azure-style routes: /openai/deployments/{model}/chat/completions?api-version=...
+      # with the "Api-Key" header. Foundry mode makes the client send exactly that.
+      # api-version defaults to the SDK's latest stable value (2024-10-21).
+      microsoft-foundry: true
       chat:
-        options:
-          model: ${DIAL_CHAT_MODEL:anthropic.claude-sonnet-5-5}
-
+        # Used as the DIAL deployment name in the request path.
+        model: ${DIAL_CHAT_MODEL:anthropic.claude-sonnet-5-5}
+        # Upper bound for one completion. No SDK retries: a retried completion is paid again and
+        # would multiply the blocking time; the Java workflow decides about retries explicitly.
+        timeout: 120s
+        max-retries: 0
       embedding:
-        options:
-          model: ${DIAL_EMBEDDING_MODEL:text-embedding-3-small-1}
+        model: ${DIAL_EMBEDDING_MODEL:text-embedding-3-small-1}
+        # Embedding calls are short and safe to repeat on 408/429/5xx and I/O errors.
+        timeout: 30s
+        max-retries: 2
+
+    # Prompts and completions may contain confidential business content: never log them.
+    chat:
+      observations:
+        log-prompt: false
+        log-completion: false
 
     vectorstore:
       type: pgvector
@@ -49,3 +64,11 @@ spring:
         dimensions: 1536
         # Distance used for similarity search; must match the index operator class in V2 (vector_cosine_ops).
         distance-type: cosine-distance
+
+reqpilot:
+  dial:
+    # Empty defaults make startup fail with a clear validation message when unset.
+    base-url: ${DIAL_BASE_URL:}
+    api-key: ${DIAL_API_KEY:}
+    # Maximum texts per embedding request (OpenAI-compatible limit: 2048 inputs, ~300k tokens).
+    embedding-batch-size: 64
