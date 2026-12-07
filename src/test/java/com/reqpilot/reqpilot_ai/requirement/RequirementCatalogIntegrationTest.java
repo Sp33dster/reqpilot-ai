@@ -103,8 +103,8 @@ class RequirementCatalogIntegrationTest {
 	}
 
 	@Test
-	void loadsRequirementContextSplitIntoFocusAreaAndOtherStories() {
-		RequirementContext context = catalog.loadContext("ECOMMERCE", "LOYALTY");
+	void loadsProjectRequirementsSplitIntoFocusAreaAndOtherStories() {
+		ProjectRequirements context = catalog.loadProjectRequirements("ECOMMERCE", "LOYALTY");
 
 		assertThat(context.project().key()).isEqualTo("ECOMMERCE");
 		assertThat(context.focusArea().code()).isEqualTo("LOYALTY");
@@ -117,10 +117,10 @@ class RequirementCatalogIntegrationTest {
 
 	@Test
 	void rejectsContextForUnknownProjectOrFeatureArea() {
-		assertThatThrownBy(() -> catalog.loadContext("UNKNOWN", "LOYALTY"))
+		assertThatThrownBy(() -> catalog.loadProjectRequirements("UNKNOWN", "LOYALTY"))
 			.isInstanceOf(RequirementNotFoundException.class)
 			.hasMessageContaining("UNKNOWN");
-		assertThatThrownBy(() -> catalog.loadContext("ECOMMERCE", "SHIPPING"))
+		assertThatThrownBy(() -> catalog.loadProjectRequirements("ECOMMERCE", "SHIPPING"))
 			.isInstanceOf(RequirementNotFoundException.class)
 			.hasMessageContaining("SHIPPING");
 	}

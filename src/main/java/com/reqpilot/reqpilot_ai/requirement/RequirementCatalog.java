@@ -49,7 +49,7 @@ public class RequirementCatalog {
 	 * three queries in one read-only transaction (project, feature area, all stories).
 	 * @throws RequirementNotFoundException if the project or the feature area does not exist
 	 */
-	public RequirementContext loadContext(String projectKey, String featureAreaCode) {
+	public ProjectRequirements loadProjectRequirements(String projectKey, String featureAreaCode) {
 		Project project = repository.findProject(projectKey)
 			.orElseThrow(() -> new RequirementNotFoundException("Project " + projectKey + " does not exist"));
 		FeatureArea focusArea = repository.findFeatureArea(projectKey, featureAreaCode)
@@ -58,7 +58,7 @@ public class RequirementCatalog {
 		Map<Boolean, List<UserStory>> byFocus = repository.findUserStoriesByProject(projectKey)
 			.stream()
 			.collect(Collectors.partitioningBy(story -> story.featureAreaCode().equals(featureAreaCode)));
-		return new RequirementContext(project, focusArea, byFocus.get(true), byFocus.get(false));
+		return new ProjectRequirements(project, focusArea, byFocus.get(true), byFocus.get(false));
 	}
 
 }

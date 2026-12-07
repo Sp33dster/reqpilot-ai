@@ -167,6 +167,17 @@ class RequirementSchemaIntegrationTest {
 			.hasMessageContaining("ck_user_stories_key_format");
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { "US-LOY-01-AC1", "US-AC12" })
+	void rejectsStoryKeyThatLooksLikeAnAcceptanceCriterionId(String storyKey) {
+		long project = insertProject("SHOP");
+		long area = insertFeatureArea(project, "CHECKOUT");
+
+		assertThatThrownBy(() -> insertStory(project, area, storyKey))
+			.isInstanceOf(DataIntegrityViolationException.class)
+			.hasMessageContaining("ck_user_stories_key_not_criterion_id");
+	}
+
 	@Test
 	void rejectsDeletingProjectThatStillHasStories() {
 		long project = insertProject("SHOP");

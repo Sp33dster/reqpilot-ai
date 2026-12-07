@@ -1,4 +1,4 @@
-package com.reqpilot.reqpilot_ai.analysis;
+package com.reqpilot.reqpilot_ai.agent;
 
 import static com.reqpilot.reqpilot_ai.shared.DomainPreconditions.requireText;
 

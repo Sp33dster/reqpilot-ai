@@ -60,23 +60,23 @@ class RequirementDomainTest {
 	}
 
 	@Test
-	void requirementContextRejectsStoriesInTheWrongGroup() {
+	void projectRequirementsRejectsStoriesInTheWrongGroup() {
 		UserStory checkout = story("US-CHK-01", "CHECKOUT", List.of());
 		UserStory loyalty = story("US-LOY-01", "LOYALTY", List.of());
 
-		assertThat(new RequirementContext(PROJECT, LOYALTY, List.of(loyalty), List.of(checkout)).focusAreaStories())
+		assertThat(new ProjectRequirements(PROJECT, LOYALTY, List.of(loyalty), List.of(checkout)).focusAreaStories())
 			.containsExactly(loyalty);
-		assertThatThrownBy(() -> new RequirementContext(PROJECT, LOYALTY, List.of(checkout), List.of()))
+		assertThatThrownBy(() -> new ProjectRequirements(PROJECT, LOYALTY, List.of(checkout), List.of()))
 			.isInstanceOf(IllegalArgumentException.class);
-		assertThatThrownBy(() -> new RequirementContext(PROJECT, LOYALTY, List.of(), List.of(loyalty)))
+		assertThatThrownBy(() -> new ProjectRequirements(PROJECT, LOYALTY, List.of(), List.of(loyalty)))
 			.isInstanceOf(IllegalArgumentException.class);
 	}
 
 	@Test
-	void requirementContextRejectsFeatureAreaOfAnotherProject() {
+	void projectRequirementsRejectsFeatureAreaOfAnotherProject() {
 		var foreignArea = new FeatureArea(11, 2, "LOYALTY", "Loyalty", null);
 
-		assertThatThrownBy(() -> new RequirementContext(PROJECT, foreignArea, List.of(), List.of()))
+		assertThatThrownBy(() -> new ProjectRequirements(PROJECT, foreignArea, List.of(), List.of()))
 			.isInstanceOf(IllegalArgumentException.class);
 	}
 

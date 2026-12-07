@@ -4,16 +4,16 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * The existing requirements an analysis starts from: every user story of the project, split
+ * The existing requirements of one project, seen from a focus feature area: every user story of the project, split
  * into the stories of the focus feature area and the stories of other areas, which may still
  * be relevant (e.g. refunds in PAYMENT for a LOYALTY feature).
  *
  * <p>Contains only human-written requirements; AI-generated content is never part of it.
  */
-public record RequirementContext(Project project, FeatureArea focusArea, List<UserStory> focusAreaStories,
+public record ProjectRequirements(Project project, FeatureArea focusArea, List<UserStory> focusAreaStories,
 		List<UserStory> otherStories) {
 
-	public RequirementContext {
+	public ProjectRequirements {
 		Objects.requireNonNull(project, "project must not be null");
 		Objects.requireNonNull(focusArea, "focusArea must not be null");
 		if (focusArea.projectId() != project.id()) {

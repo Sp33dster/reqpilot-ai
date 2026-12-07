@@ -26,7 +26,7 @@ import org.springframework.context.annotation.Configuration;
  * The {@code test} profile sets {@code none}, so the default test suite needs no DIAL credentials.
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnExpression("'${spring.ai.model.chat:openai}' == 'openai' or '${spring.ai.model.embedding:openai}' == 'openai'")
+@ConditionalOnExpression("'${spring.ai.model.chat:openai}'.equalsIgnoreCase('openai') or '${spring.ai.model.embedding:openai}'.equalsIgnoreCase('openai')")
 @EnableConfigurationProperties(DialProperties.class)
 class DialConfiguration {
 

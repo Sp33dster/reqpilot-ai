@@ -1,12 +1,14 @@
 package com.reqpilot.reqpilot_ai;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.params.ParameterizedTest;
@@ -24,10 +26,18 @@ class DomainIndependenceTest {
 	private static final List<String> FORBIDDEN_IMPORTS = List.of("import org.springframework.ai.", "import com.openai.",
 			"import com.reqpilot.reqpilot_ai.integration.");
 
+	/** Modules of the target architecture that have no code yet. */
+	private static final Set<String> PLANNED_MODULES = Set.of("analysis");
+
 	@ParameterizedTest
 	@ValueSource(strings = { "requirement", "analysis", "agent", "shared/provenance" })
 	void hasNoProviderSpecificAiDependencies(String modulePath) {
 		Path module = SOURCES.resolve(modulePath);
+		if (PLANNED_MODULES.contains(modulePath)) {
+			// Reported as skipped until the module has code; checked from then on.
+			assumeTrue(Files.isDirectory(module), () -> modulePath + " has no sources yet");
+		}
+		// Existing modules must be found: a wrong working directory or a renamed module fails here.
 		assertThat(module).isDirectory();
 
 		List<String> violations = javaFiles(module).flatMap(file -> lines(file).stream()
