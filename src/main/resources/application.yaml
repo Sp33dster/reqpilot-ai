@@ -2,6 +2,18 @@ spring:
   application:
     name: reqpilot-ai
 
+  # Credentials come from environment variables only. No defaults for secrets.
+  # When spring-boot-docker-compose starts compose.yaml, its connection details take precedence.
+  datasource:
+    url: ${REQPILOT_DB_URL:jdbc:postgresql://localhost:5432/reqpilot}
+    username: ${REQPILOT_DB_USERNAME}
+    password: ${REQPILOT_DB_PASSWORD}
+
+  # Flyway owns the database schema, including pgvector objects.
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
   ai:
     model:
       chat: openai
@@ -26,6 +38,14 @@ spring:
           model: ${DIAL_EMBEDDING_MODEL:text-embedding-3-small-1}
 
     vectorstore:
+      type: pgvector
       pgvector:
+        # The vector_store table is created by Flyway (V2), never by Spring AI at startup.
         initialize-schema: false
+        # Fail at startup if the Flyway-managed table does not match this configuration.
+        schema-validation: true
+        # Must match the embedding model output size (text-embedding-3-small = 1536)
+        # and the vector(1536) column created in V2__create_vector_store.sql.
         dimensions: 1536
+        # Distance used for similarity search; must match the index operator class in V2 (vector_cosine_ops).
+        distance-type: cosine-distance

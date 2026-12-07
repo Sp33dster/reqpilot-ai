@@ -9,10 +9,15 @@ import org.testcontainers.utility.DockerImageName;
 @TestConfiguration(proxyBeanMethods = false)
 class TestcontainersConfiguration {
 
+	// Keep in sync with compose.yaml.
+	private static final DockerImageName PGVECTOR_IMAGE = DockerImageName
+		.parse("pgvector/pgvector:0.8.2-pg17-trixie")
+		.asCompatibleSubstituteFor("postgres");
+
 	@Bean
 	@ServiceConnection
 	PostgreSQLContainer postgresContainer() {
-		return new PostgreSQLContainer(DockerImageName.parse("postgres:latest"));
+		return new PostgreSQLContainer(PGVECTOR_IMAGE);
 	}
 
 }

@@ -1,0 +1,2 @@
+org.springframework.boot.diagnostics.FailureAnalyzer=\
+com.reqpilot.reqpilot_ai.shared.database.DatabaseCredentialsFailureAnalyzer
