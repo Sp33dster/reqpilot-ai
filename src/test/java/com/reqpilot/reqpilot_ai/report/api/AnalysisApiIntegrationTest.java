@@ -2,7 +2,9 @@ package com.reqpilot.reqpilot_ai.report.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.startsWith;
@@ -19,6 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -124,6 +127,65 @@ class AnalysisApiIntegrationTest {
 		assertThat(analysisId).isNotBlank();
 		assertThat(result.getResponse().getContentAsString()).contains("\"analysisId\":\"" + analysisId + "\"");
 		assertThat(transactionDuringLlmCall).isFalse();
+	}
+
+	@Test
+	void listsOnlyCitedSourcesByDefaultAndAllWithDetailFull() throws Exception {
+		stubSuccessfulAgents();
+
+		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+			.content(AnalysisController.DEMO_REQUEST))
+			.andExpect(status().isOk())
+			// cited by the fact, the gap and the assumption of the stubbed context discovery
+			.andExpect(jsonPath("$.sourceContext.existingRequirements[*].id",
+					containsInAnyOrder("US-LOY-01", "US-LOY-03", "US-PAY-01-AC1")))
+			.andExpect(jsonPath("$.sourceContext.sourcesGivenToAgents", greaterThan(3)));
+		mvc.perform(post("/api/v1/analyses?detail=FULL").contentType(MediaType.APPLICATION_JSON)
+			.content(AnalysisController.DEMO_REQUEST))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.sourceContext.existingRequirements", hasSize(greaterThan(3))));
+	}
+
+	@Test
+	void rendersTheReportAsMarkdownOnRequest() throws Exception {
+		stubSuccessfulAgents();
+
+		String markdown = mvc
+			.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+				.accept("text/markdown")
+				.content(AnalysisController.DEMO_REQUEST))
+			.andExpect(status().isOk())
+			.andExpect(content().contentTypeCompatibleWith("text/markdown"))
+			.andExpect(header().exists(AnalysisController.ANALYSIS_ID_HEADER))
+			.andReturn()
+			.getResponse()
+			.getContentAsString(StandardCharsets.UTF_8);
+
+		assertThat(markdown).startsWith("# Engineering report (PRELIMINARY)")
+			.contains("## Requirements (generated)", "| AC-002 |", "**blocked by Q-1**", "## Open items",
+					"**Q-1** How many points");
+	}
+
+	@Test
+	void answersErrorsAsProblemJsonAlsoWhenMarkdownIsRequested() throws Exception {
+		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+			.accept("text/markdown")
+			.content("{\"projectId\": \"UNKNOWN\", \"featureArea\": \"LOYALTY\", \"featureBrief\": \"Points.\"}"))
+			.andExpect(status().isNotFound())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+		mvc.perform(post("/api/v1/analyses?detail=everything").contentType(MediaType.APPLICATION_JSON)
+			.content(AnalysisController.DEMO_REQUEST))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.detail").value("detail must be one of summary, full"));
+		verifyNoInteractions(llmGateway);
+	}
+
+	private void stubSuccessfulAgents() {
+		given(llmGateway.generateStructured(any(), eq(ContextDiscoveryResponse.class)))
+			.willReturn(contextDiscoveryAnswer());
+		given(llmGateway.generateStructured(any(), eq(BusinessAnalystResponse.class)))
+			.willReturn(businessAnalystAnswer());
+		given(llmGateway.generateStructured(any(), eq(TechnicalQaResponse.class))).willReturn(technicalQaAnswer());
 	}
 
 	@Test

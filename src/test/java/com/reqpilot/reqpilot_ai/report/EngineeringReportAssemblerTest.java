@@ -33,7 +33,7 @@ class EngineeringReportAssemblerTest {
 			List.of(new StageExecution(AnalysisStage.CONTEXT_DISCOVERY, "context-discovery", "context-discovery/v1", 10),
 					new StageExecution(AnalysisStage.BUSINESS_ANALYSIS, "business-analyst", "business-analyst/v1", 20),
 					new StageExecution(AnalysisStage.TECHNICAL_QA, "technical-qa", "technical-qa/v1", 30)),
-			technical));
+			technical), ReportDetail.SUMMARY);
 
 	@Test
 	void marksTheReportAsPreliminary() {
@@ -105,14 +105,23 @@ class EngineeringReportAssemblerTest {
 				technical.blockedCriteria(), technical.risks(), technical.edgeCases(), technical.technicalQuestions(),
 				technical.promptVersion());
 
-		EngineeringReport.SourceContext sources = new EngineeringReportAssembler()
-			.assemble(new AnalysisResult(ANALYSIS_ID, Instant.EPOCH, Instant.EPOCH, List.of(), withChunk))
+		var result = new AnalysisResult(ANALYSIS_ID, Instant.EPOCH, Instant.EPOCH, List.of(), withChunk);
+		EngineeringReport.SourceContext full = new EngineeringReportAssembler().assemble(result, ReportDetail.FULL)
+			.sourceContext();
+		EngineeringReport.SourceContext summary = new EngineeringReportAssembler()
+			.assemble(result, ReportDetail.SUMMARY)
 			.sourceContext();
 
-		assertThat(sources.existingRequirements()).extracting(EngineeringReport.ExistingRequirement::id)
+		assertThat(full.existingRequirements()).extracting(EngineeringReport.ExistingRequirement::id)
 			.containsExactly("US-LOY-01");
-		assertThat(sources.additionalSources()).containsExactly(new EngineeringReport.AdditionalSource("DOC-7#2",
+		assertThat(full.additionalSources()).containsExactly(new EngineeringReport.AdditionalSource("DOC-7#2",
 				SourceType.DOCUMENT_CHUNK, false, "Loyalty policy draft", "Points may expire."));
+		assertThat(full.sourcesGivenToAgents()).isEqualTo(2);
+		// the chunk is cited nowhere: the summary leaves it out but still counts it
+		assertThat(summary.existingRequirements()).extracting(EngineeringReport.ExistingRequirement::id)
+			.containsExactly("US-LOY-01");
+		assertThat(summary.additionalSources()).isEmpty();
+		assertThat(summary.sourcesGivenToAgents()).isEqualTo(2);
 	}
 
 	@Test

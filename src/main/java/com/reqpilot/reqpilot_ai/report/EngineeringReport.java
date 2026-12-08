@@ -51,11 +51,13 @@ public record EngineeringReport(UUID analysisId, ReportStatus status, String sta
 	 * Data read from PostgreSQL and other context sources, and facts verified against them; not
 	 * generated.
 	 *
-	 * @param existingRequirements user stories and acceptance criteria of the project
+	 * @param sourcesGivenToAgents number of all sources the agents received
+	 * @param existingRequirements user stories and acceptance criteria of the project; with
+	 * {@link ReportDetail#SUMMARY} only those cited by the analysis
 	 * @param additionalSources other sources given to the agents (e.g. document chunks); empty
-	 * until the knowledge module provides them
+	 * until the knowledge module provides them; filtered like {@code existingRequirements}
 	 */
-	public record SourceContext(Project project, List<ExistingRequirement> existingRequirements,
+	public record SourceContext(Project project, int sourcesGivenToAgents, List<ExistingRequirement> existingRequirements,
 			List<AdditionalSource> additionalSources, List<ConfirmedFact> confirmedFacts) {
 	}
 
