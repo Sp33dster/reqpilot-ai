@@ -252,6 +252,14 @@ class AnalysisApiIntegrationTest {
 		mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
 	}
 
+	@Test
+	void servesTheDemoPage() throws Exception {
+		mvc.perform(get("/index.html"))
+			.andExpect(status().isOk())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+			.andExpect(content().string(containsString("fetch('/api/v1/analyses'")));
+	}
+
 	private static ContextDiscoveryResponse contextDiscoveryAnswer() {
 		return new ContextDiscoveryResponse(
 				List.of(new Fact("Only registered customers can join the loyalty programme.", List.of("US-LOY-01"),
