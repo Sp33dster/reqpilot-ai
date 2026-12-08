@@ -7,10 +7,13 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import com.reqpilot.reqpilot_ai.agent.Agent;
+import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
 import com.reqpilot.reqpilot_ai.agent.AnalysisRequest;
 import com.reqpilot.reqpilot_ai.agent.RequirementContext;
 import com.reqpilot.reqpilot_ai.agent.RequirementSpecification;
 import com.reqpilot.reqpilot_ai.agent.TechnicalSpecification;
+import com.reqpilot.reqpilot_ai.requirement.RequirementNotFoundException;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -97,15 +100,28 @@ public class AnalysisOrchestrator {
 				output = agent.execute(input);
 			}
 			catch (RuntimeException ex) {
-				// Type only: agent exceptions are safe, but the log line should not depend on it.
-				log.warn("Stage {} ({}) failed after {} ms: {}", stage, agent.name(), elapsedMs(started),
-						ex.getClass().getSimpleName());
+				log.warn("Stage {} ({}) failed after {} ms: {}", stage, agent.name(), elapsedMs(started), describe(ex));
 				throw new AnalysisFailedException(id, stage, completed, ex);
 			}
 			long durationMs = elapsedMs(started);
 			completed.add(new StageExecution(stage, agent.name(), promptVersion.apply(output), durationMs));
 			log.info("Stage {} ({}) completed in {} ms", stage, agent.name(), durationMs);
 			return output;
+		}
+
+		/**
+		 * Messages of the expected failures are safe to log by contract: they name project keys,
+		 * fields, ids, exception types and HTTP statuses, never prompts, model output or provider
+		 * bodies. Anything else is logged by type only (the error handler logs its stack trace).
+		 */
+		private static String describe(RuntimeException ex) {
+			return switch (ex) {
+				case AgentOutputValidationException invalid ->
+					invalid.getViolations().size() + " violations: " + String.join("; ", invalid.getViolations());
+				case RequirementNotFoundException notFound -> "RequirementNotFoundException: " + notFound.getMessage();
+				case LlmGatewayException gateway -> gateway.getClass().getSimpleName() + ": " + gateway.getMessage();
+				default -> ex.getClass().getName() + " (details in the error log)";
+			};
 		}
 
 		private static long elapsedMs(long startedNanos) {

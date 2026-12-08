@@ -38,9 +38,12 @@ import com.reqpilot.reqpilot_ai.requirement.demo.DemoDatasetLoader;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -58,6 +61,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@ExtendWith(OutputCaptureExtension.class)
 class AnalysisApiIntegrationTest {
 
 	@Autowired
@@ -144,7 +148,7 @@ class AnalysisApiIntegrationTest {
 	}
 
 	@Test
-	void answersNotFoundForAnUnknownProject() throws Exception {
+	void answersNotFoundForAnUnknownProject(CapturedOutput output) throws Exception {
 		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
 			.content("{\"projectId\": \"UNKNOWN\", \"featureArea\": \"LOYALTY\", \"featureBrief\": \"Points.\"}"))
 			.andExpect(status().isNotFound())
@@ -152,6 +156,10 @@ class AnalysisApiIntegrationTest {
 			.andExpect(jsonPath("$.failedStage").value("CONTEXT_DISCOVERY"))
 			.andExpect(jsonPath("$.completedStages", hasSize(0)));
 		verifyNoInteractions(llmGateway);
+		assertThat(output).contains("Stage CONTEXT_DISCOVERY (context-discovery) failed after")
+			.contains("RequirementNotFoundException: Project UNKNOWN does not exist")
+			.contains("runs with the 'demo' profile")
+			.contains("answered HTTP 404 (Project or feature area not found)");
 	}
 
 	@Test

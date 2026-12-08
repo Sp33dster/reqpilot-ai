@@ -24,9 +24,14 @@ import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaFixtures;
 import com.reqpilot.reqpilot_ai.requirement.RequirementNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.slf4j.MDC;
 
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+
+@ExtendWith(OutputCaptureExtension.class)
 class AnalysisOrchestratorTest {
 
 	private static final AnalysisRequest REQUEST = CONTEXT.request();
@@ -92,6 +97,18 @@ class AnalysisOrchestratorTest {
 				assertThat(failed.getAnalysisId()).isNotNull();
 			});
 		verify(technicalQa, never()).execute(any());
+	}
+
+	@Test
+	void logsWhichStageFailedAndWhy(CapturedOutput output) {
+		given(businessAnalyst.execute(any())).willThrow(new AgentOutputValidationException("business-analyst",
+				List.of("userStories is missing", "BR-001 has no user story")));
+
+		assertThatThrownBy(() -> orchestrator.analyse(REQUEST)).isInstanceOf(AnalysisFailedException.class);
+
+		assertThat(output).contains("Stage CONTEXT_DISCOVERY (context-discovery) completed")
+			.contains("Stage BUSINESS_ANALYSIS (business-analyst) failed after")
+			.contains("2 violations: userStories is missing; BR-001 has no user story");
 	}
 
 	@Test

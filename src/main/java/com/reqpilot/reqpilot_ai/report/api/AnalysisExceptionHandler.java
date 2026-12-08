@@ -51,20 +51,26 @@ class AnalysisExceptionHandler extends ResponseEntityExceptionHandler {
 			.map(error -> Map.of("field", error.getField(), "message", String.valueOf(error.getDefaultMessage())))
 			.toList();
 		problem.setProperty("errors", errors);
+		log.warn("Analysis request rejected with HTTP 400: invalid fields {}",
+				errors.stream().map(error -> error.get("field")).toList());
 		return handleExceptionInternal(ex, problem, headers, status, request);
 	}
 
 	@ExceptionHandler(InvalidAnalysisRequestException.class)
 	ResponseEntity<ProblemDetail> handleInvalidRequest(InvalidAnalysisRequestException ex) {
 		ProblemDetail problem = problem(HttpStatus.BAD_REQUEST, "Invalid request", ex.getMessage());
+		log.warn("Analysis request rejected with HTTP 400: {}", ex.getMessage());
 		return ResponseEntity.status(problem.getStatus()).body(problem);
 	}
 
 	@ExceptionHandler(AnalysisFailedException.class)
 	ResponseEntity<ProblemDetail> handleAnalysisFailed(AnalysisFailedException ex) {
 		ProblemDetail problem = switch (ex.getCause()) {
-			case RequirementNotFoundException notFound ->
-				problem(HttpStatus.NOT_FOUND, "Project or feature area not found", notFound.getMessage());
+			case RequirementNotFoundException notFound -> {
+				log.warn("Analysis {}: {}. Hint: the ECOMMERCE demo dataset is loaded only when the application "
+						+ "runs with the 'demo' profile.", ex.getAnalysisId(), notFound.getMessage());
+				yield problem(HttpStatus.NOT_FOUND, "Project or feature area not found", notFound.getMessage());
+			}
 			case AgentOutputValidationException invalid -> {
 				ProblemDetail detail = problem(HttpStatus.BAD_GATEWAY, "AI output rejected",
 						"The output of " + invalid.getAgentName() + " failed validation.");
@@ -81,6 +87,8 @@ class AnalysisExceptionHandler extends ResponseEntityExceptionHandler {
 		problem.setProperty("analysisId", ex.getAnalysisId());
 		problem.setProperty("failedStage", ex.getFailedStage());
 		problem.setProperty("completedStages", ex.getCompletedStages());
+		log.warn("Analysis {} answered HTTP {} ({}): stage {} failed after {} completed stages", ex.getAnalysisId(),
+				problem.getStatus(), problem.getTitle(), ex.getFailedStage(), ex.getCompletedStages().size());
 		return ResponseEntity.status(problem.getStatus())
 			.header(AnalysisController.ANALYSIS_ID_HEADER, ex.getAnalysisId().toString())
 			.body(problem);
