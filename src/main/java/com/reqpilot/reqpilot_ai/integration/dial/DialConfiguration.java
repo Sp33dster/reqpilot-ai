@@ -1,11 +1,14 @@
 package com.reqpilot.reqpilot_ai.integration.dial;
 
+import java.net.URI;
+
 import com.reqpilot.reqpilot_ai.shared.llm.EmbeddingGateway;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
 
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiConnectionDetails;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -50,8 +53,20 @@ class DialConfiguration {
 
 	@Bean
 	@ConditionalOnProperty(name = "spring.ai.model.chat", havingValue = "openai", matchIfMissing = true)
-	LlmGateway dialLlmGateway(ChatModel chatModel) {
-		return new DialLlmGateway(chatModel);
+	LlmGateway dialLlmGateway(ChatModel chatModel, DialProperties properties,
+			@Value("${spring.ai.openai.chat.model:}") String deployment) {
+		return new DialLlmGateway(chatModel, deployment, hostOf(properties.baseUrl()));
+	}
+
+	/** Scheme, host and port only: never a path, query or user info. */
+	static String hostOf(String baseUrl) {
+		try {
+			URI uri = URI.create(baseUrl.strip());
+			return uri.getScheme() + "://" + uri.getHost() + (uri.getPort() == -1 ? "" : ":" + uri.getPort());
+		}
+		catch (IllegalArgumentException ex) {
+			return "<invalid DIAL_BASE_URL>";
+		}
 	}
 
 	@Bean

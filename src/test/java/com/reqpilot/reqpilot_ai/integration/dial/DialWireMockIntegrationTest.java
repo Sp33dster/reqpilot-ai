@@ -12,6 +12,7 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMoc
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.reqpilot.reqpilot_ai.shared.llm.EmbeddingGateway;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
@@ -22,9 +23,12 @@ import java.time.Duration;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
@@ -40,6 +44,7 @@ import org.springframework.test.context.TestPropertySource;
 		"spring.ai.openai.chat.model=anthropic.claude-sonnet-5-5",
 		"spring.ai.openai.embedding.model=text-embedding-3-small-1", "spring.ai.openai.embedding.max-retries=0",
 		"spring.ai.openai.chat.timeout=1s" })
+@ExtendWith(OutputCaptureExtension.class)
 class DialWireMockIntegrationTest {
 
 	private static final String CHAT_PATH = "/openai/deployments/anthropic.claude-sonnet-5-5/chat/completions";
@@ -132,6 +137,7 @@ class DialWireMockIntegrationTest {
 		assertThatThrownBy(() -> llmGateway.generateText(LlmPrompt.of("ping")))
 			.isInstanceOf(LlmGatewayException.class)
 			.hasMessageContaining("HTTP 401")
+			.hasMessageContaining("check DIAL_API_KEY")
 			.hasMessageNotContaining("test-key")
 			.hasMessageNotContaining("Unauthorized\"")
 			.hasNoCause();
@@ -143,8 +149,26 @@ class DialWireMockIntegrationTest {
 		long start = System.nanoTime();
 
 		assertThatThrownBy(() -> llmGateway.generateText(LlmPrompt.of("ping")))
-			.isInstanceOf(LlmGatewayException.class);
+			.isInstanceOf(LlmGatewayException.class)
+			.hasMessageContaining("to deployment anthropic.claude-sonnet-5-5 at " + dial.baseUrl())
+			.hasMessageContaining("failed after")
+			.hasMessageContaining("did not answer in time");
 		assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(4));
+	}
+
+	@Test
+	void namesTheCauseChainWhenTheConnectionBreaks(CapturedOutput output) {
+		dial.stubFor(post(urlPathEqualTo(CHAT_PATH)).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+		assertThatThrownBy(() -> llmGateway.generateText(LlmPrompt.of("confidential ping")))
+			.isInstanceOf(LlmGatewayException.class)
+			.hasMessageContaining("OpenAIIoException caused by SocketException: Connection reset")
+			.hasMessageContaining("[hint: the connection was reset")
+			.hasMessageNotContaining("confidential")
+			.hasNoCause();
+		assertThat(output).contains("DIAL chat call started: deployment anthropic.claude-sonnet-5-5 at " + dial.baseUrl())
+			.contains("DIAL chat call to deployment anthropic.claude-sonnet-5-5 at " + dial.baseUrl() + " failed after")
+			.doesNotContain("confidential");
 	}
 
 	@Test

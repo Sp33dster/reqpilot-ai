@@ -27,7 +27,9 @@ import org.springframework.ai.converter.BeanOutputConverter;
  * appended to the user message and the answer is parsed with Jackson. This works with every
  * DIAL deployment, independent of provider-native {@code response_format} support.
  *
- * <p>Only sizes and durations are logged, never prompt or response content. Exceptions carry no
+ * <p>Every call is logged at INFO when it starts (deployment, host, request size) and when it ends
+ * (duration, response size) or fails (duration, cause chain, hint), so a stuck or failing request
+ * can be located. Only sizes and durations are logged, never prompt or response content. Exceptions carry no
  * raw cause, because SDK and Jackson exceptions may contain response bodies or model output
  * (see {@link ProviderFailures}).
  */
@@ -37,8 +39,23 @@ class DialLlmGateway implements LlmGateway {
 
 	private final ChatModel chatModel;
 
-	DialLlmGateway(ChatModel chatModel) {
+	private final String deployment;
+
+	private final String host;
+
+	/**
+	 * @param deployment DIAL deployment (chat model id), for logs and error messages
+	 * @param host scheme, host and port of DIAL (no path, no credentials), for logs and error messages
+	 */
+	DialLlmGateway(ChatModel chatModel, String deployment, String host) {
 		this.chatModel = chatModel;
+		this.deployment = deployment;
+		this.host = host;
+	}
+
+	/** For tests that do not care about the target in logs. */
+	DialLlmGateway(ChatModel chatModel) {
+		this(chatModel, "test-deployment", "test-host");
 	}
 
 	@Override
@@ -72,23 +89,32 @@ class DialLlmGateway implements LlmGateway {
 		}
 		messages.add(new UserMessage(userMessage));
 
+		int requestChars = userMessage.length() + (systemInstruction == null ? 0 : systemInstruction.length());
+		log.info("DIAL chat call started: deployment {} at {} ({} request chars)", deployment, host, requestChars);
 		long start = System.nanoTime();
 		ChatResponse response;
 		try {
 			response = chatModel.call(new Prompt(messages));
 		}
 		catch (RuntimeException ex) {
-			throw new LlmGatewayException("LLM chat request failed (" + ProviderFailures.describe(ex) + ")");
+			long elapsedMs = elapsedMs(start);
+			String cause = ProviderFailures.describe(ex);
+			log.warn("DIAL chat call to deployment {} at {} failed after {} ms: {}", deployment, host, elapsedMs, cause);
+			throw new LlmGatewayException("LLM chat request to deployment " + deployment + " at " + host
+					+ " failed after " + elapsedMs + " ms (" + cause + ")");
 		}
 		String answer = textOf(response);
 		if (answer == null || answer.isBlank()) {
+			log.warn("DIAL chat call to deployment {} returned an empty response after {} ms", deployment,
+					elapsedMs(start));
 			throw new LlmGatewayException("LLM returned an empty response");
 		}
-		if (log.isDebugEnabled()) {
-			log.debug("LLM chat call completed in {} ms (request {} chars, response {} chars)",
-					(System.nanoTime() - start) / 1_000_000, userMessage.length(), answer.length());
-		}
+		log.info("DIAL chat call completed in {} ms ({} response chars)", elapsedMs(start), answer.length());
 		return answer;
+	}
+
+	private static long elapsedMs(long startNanos) {
+		return (System.nanoTime() - startNanos) / 1_000_000;
 	}
 
 	private static @Nullable String textOf(@Nullable ChatResponse response) {
