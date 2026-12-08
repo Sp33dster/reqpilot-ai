@@ -27,10 +27,10 @@ class DomainIndependenceTest {
 			"import com.reqpilot.reqpilot_ai.integration.");
 
 	/** Modules of the target architecture that have no code yet. */
-	private static final Set<String> PLANNED_MODULES = Set.of("analysis");
+	private static final Set<String> PLANNED_MODULES = Set.of();
 
 	@ParameterizedTest
-	@ValueSource(strings = { "requirement", "analysis", "agent", "shared/provenance" })
+	@ValueSource(strings = { "requirement", "analysis", "agent", "report", "shared/provenance" })
 	void hasNoProviderSpecificAiDependencies(String modulePath) {
 		Path module = SOURCES.resolve(modulePath);
 		if (PLANNED_MODULES.contains(modulePath)) {

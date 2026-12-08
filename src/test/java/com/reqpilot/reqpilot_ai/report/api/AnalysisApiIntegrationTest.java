@@ -1,0 +1,228 @@
+package com.reqpilot.reqpilot_ai.report.api;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.startsWith;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import com.reqpilot.reqpilot_ai.TestcontainersConfiguration;
+import com.reqpilot.reqpilot_ai.agent.analyst.BusinessAnalystResponse;
+import com.reqpilot.reqpilot_ai.agent.analyst.BusinessAnalystResponse.Criterion;
+import com.reqpilot.reqpilot_ai.agent.analyst.BusinessAnalystResponse.Requirement;
+import com.reqpilot.reqpilot_ai.agent.analyst.BusinessAnalystResponse.Story;
+import com.reqpilot.reqpilot_ai.agent.discovery.ContextDiscoveryResponse;
+import com.reqpilot.reqpilot_ai.agent.discovery.ContextDiscoveryResponse.AssumptionItem;
+import com.reqpilot.reqpilot_ai.agent.discovery.ContextDiscoveryResponse.Fact;
+import com.reqpilot.reqpilot_ai.agent.discovery.ContextDiscoveryResponse.Gap;
+import com.reqpilot.reqpilot_ai.agent.discovery.ContextDiscoveryResponse.Question;
+import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaResponse;
+import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaResponse.Scenario;
+import com.reqpilot.reqpilot_ai.requirement.demo.DemoDatasetLoader;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+/**
+ * {@code POST /api/v1/analyses} end to end: real schema and demo dataset in PostgreSQL, the three
+ * real agents, mocked LLM answers. No external AI calls.
+ */
+@Import(TestcontainersConfiguration.class)
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class AnalysisApiIntegrationTest {
+
+	@Autowired
+	private MockMvc mvc;
+
+	@Autowired
+	private DemoDatasetLoader loader;
+
+	@MockitoBean
+	private LlmGateway llmGateway;
+
+	@BeforeEach
+	void loadDemoData() {
+		loader.load();
+	}
+
+	@Test
+	void returnsAPreliminaryReportWithRequirementsAndLinkedTestScenarios() throws Exception {
+		AtomicBoolean transactionDuringLlmCall = new AtomicBoolean();
+		given(llmGateway.generateStructured(any(), eq(ContextDiscoveryResponse.class))).willAnswer(invocation -> {
+			transactionDuringLlmCall.compareAndSet(false, TransactionSynchronizationManager.isActualTransactionActive());
+			return contextDiscoveryAnswer();
+		});
+		given(llmGateway.generateStructured(any(), eq(BusinessAnalystResponse.class)))
+			.willReturn(businessAnalystAnswer());
+		given(llmGateway.generateStructured(any(), eq(TechnicalQaResponse.class))).willReturn(technicalQaAnswer());
+
+		MvcResult result = mvc
+			.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+				.content(AnalysisController.DEMO_REQUEST))
+			.andExpect(status().isOk())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+			.andExpect(jsonPath("$.status").value("PRELIMINARY"))
+			.andExpect(jsonPath("$.statusNote", startsWith("Preliminary analysis")))
+			.andExpect(jsonPath("$.request.projectId").value("ECOMMERCE"))
+			.andExpect(jsonPath("$.stages[*].stage", contains("CONTEXT_DISCOVERY", "BUSINESS_ANALYSIS",
+					"TECHNICAL_QA")))
+			.andExpect(jsonPath("$.stages[*].promptVersion", contains("context-discovery/v1",
+					"business-analyst/v1", "technical-qa/v1")))
+			// existing requirements come from PostgreSQL (demo dataset)
+			.andExpect(jsonPath("$.sourceContext.project.featureAreaName").exists())
+			.andExpect(jsonPath("$.sourceContext.existingRequirements[*].id", hasItem("US-LOY-03")))
+			.andExpect(jsonPath("$.sourceContext.confirmedFacts[0].sources[0].excerpt")
+				.value("Guests cannot join without creating an account"))
+			.andExpect(jsonPath("$.generatedRequirements.userStories[0].text")
+				.value("As a guest, I want to be told that I need an account, so that I understand how to join."))
+			.andExpect(jsonPath("$.generatedRequirements.acceptanceCriteria[0].testScenarioIds", contains("TC-001", "TC-002")))
+			.andExpect(jsonPath("$.generatedRequirements.acceptanceCriteria[1].blockingQuestionIds", contains("Q-1")))
+			.andExpect(jsonPath("$.testSpecification.testScenarios[2].pending").value(true))
+			.andExpect(jsonPath("$.testSpecification.testScenarios[2].pendingQuestionIds", contains("Q-1")))
+			.andExpect(jsonPath("$.openItems.clarificationQuestions[0].id").value("Q-1"))
+			.andExpect(jsonPath("$.openItems.blockedCriteria[0].acceptanceCriterionId").value("AC-002"))
+			.andExpect(jsonPath("$.coverage.coveredByScenarios").value(1))
+			.andExpect(jsonPath("$.coverage.blocked").value(1))
+			.andExpect(jsonPath("$.coverage.uncoveredCriterionIds", hasSize(0)))
+			.andExpect(jsonPath("$.sourceContext.additionalSources", hasSize(0)))
+			.andReturn();
+
+		String analysisId = result.getResponse().getHeader(AnalysisController.ANALYSIS_ID_HEADER);
+		assertThat(analysisId).isNotBlank();
+		assertThat(result.getResponse().getContentAsString()).contains("\"analysisId\":\"" + analysisId + "\"");
+		assertThat(transactionDuringLlmCall).isFalse();
+	}
+
+	@Test
+	void rejectsAnInvalidRequestWithoutCallingAnAgent() throws Exception {
+		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+			.content("{\"projectId\": \"ecommerce\", \"featureArea\": \"LOYALTY\", \"featureBrief\": \" \"}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.title").value("Invalid request"))
+			.andExpect(jsonPath("$.errors[*].field", hasItem("projectId")))
+			.andExpect(jsonPath("$.errors[*].field", hasItem("featureBrief")))
+			.andExpect(jsonPath("$.errors", hasSize(2)));
+		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON).content("{\"projectId\": "))
+			.andExpect(status().isBadRequest());
+		// a brief of Unicode spaces only (U+3000) is blank too
+		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+			.content("{\"projectId\": \"ECOMMERCE\", \"featureArea\": \"LOYALTY\", \"featureBrief\": \"\u3000\"}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.errors[*].field", contains("featureBrief")));
+		verifyNoInteractions(llmGateway);
+	}
+
+	@Test
+	void answersNotFoundForAnUnknownProject() throws Exception {
+		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+			.content("{\"projectId\": \"UNKNOWN\", \"featureArea\": \"LOYALTY\", \"featureBrief\": \"Points.\"}"))
+			.andExpect(status().isNotFound())
+			.andExpect(header().exists(AnalysisController.ANALYSIS_ID_HEADER))
+			.andExpect(jsonPath("$.failedStage").value("CONTEXT_DISCOVERY"))
+			.andExpect(jsonPath("$.completedStages", hasSize(0)));
+		verifyNoInteractions(llmGateway);
+	}
+
+	@Test
+	void stopsAfterARejectedAgentOutputAndReportsTheFailedStage() throws Exception {
+		given(llmGateway.generateStructured(any(), eq(ContextDiscoveryResponse.class)))
+			.willReturn(contextDiscoveryAnswer());
+		given(llmGateway.generateStructured(any(), eq(BusinessAnalystResponse.class)))
+			.willReturn(new BusinessAnalystResponse(null, List.of(), List.of(), List.of(), null, null));
+
+		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+			.content(AnalysisController.DEMO_REQUEST))
+			.andExpect(status().isBadGateway())
+			.andExpect(jsonPath("$.title").value("AI output rejected"))
+			.andExpect(jsonPath("$.failedStage").value("BUSINESS_ANALYSIS"))
+			.andExpect(jsonPath("$.completedStages[*].stage", contains("CONTEXT_DISCOVERY")))
+			.andExpect(jsonPath("$.violations", hasItem("businessRequirements is missing")))
+			.andExpect(jsonPath("$.analysisId").exists());
+		verify(llmGateway, never()).generateStructured(any(), eq(TechnicalQaResponse.class));
+	}
+
+	@Test
+	void documentsTheEndpointWithAnExampleRequest() throws Exception {
+		mvc.perform(get("/v3/api-docs"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.info.title").value("ReqPilot AI API"))
+			.andExpect(jsonPath("$.paths['/api/v1/analyses'].post.summary").exists())
+			.andExpect(content().string(containsString("Loyalty programme (demo dataset)")));
+		mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
+	}
+
+	private static ContextDiscoveryResponse contextDiscoveryAnswer() {
+		return new ContextDiscoveryResponse(
+				List.of(new Fact("Only registered customers can join the loyalty programme.", List.of("US-LOY-01"),
+						"Guests cannot join without creating an account")),
+				List.of(new Gap("The points earning rate is not defined.", List.of("US-LOY-03"))),
+				List.of(new AssumptionItem("Points are credited after payment.", "The order is final then.",
+						List.of("US-PAY-01-AC1"))),
+				List.of(new Question("How many points does a member earn per currency unit spent?",
+						"US-LOY-03 records the earning rate as open.", List.of("US-LOY-03"))));
+	}
+
+	private static BusinessAnalystResponse businessAnalystAnswer() {
+		return new BusinessAnalystResponse(
+				List.of(new Requirement("BR-001", "Only registered customers can be loyalty members.", "SOURCE_GROUNDED",
+						List.of("F-1"), List.of(), List.of(), List.of()),
+						new Requirement("BR-002", "Members collect points for paid orders.", "PROPOSED", List.of(),
+								List.of("US-LOY-03"), List.of("A-1"), List.of("Q-1"))),
+				List.of(new Story("US-001", "BR-001", "a guest", "to be told that I need an account",
+						"I understand how to join", "SOURCE_GROUNDED", List.of("F-1"), List.of(), List.of(), List.of()),
+						new Story("US-002", "BR-002", "a member", "to collect points for my purchases", "I am rewarded",
+								"PROPOSED", List.of(), List.of(), List.of("A-1"), List.of("Q-1"))),
+				List.of(new Criterion("AC-001", "US-001", "a guest", "they choose to join the programme",
+						"they are asked to create an account", "SOURCE_GROUNDED", List.of("F-1"), List.of(), List.of(),
+						List.of()),
+						new Criterion("AC-002", "US-002", "a member with a paid order", "the payment is confirmed",
+								"points are credited at the rate decided by the business", "PROPOSED", List.of(),
+								List.of(), List.of("A-1"), List.of("Q-1"))),
+				List.of(), null, null);
+	}
+
+	private static TechnicalQaResponse technicalQaAnswer() {
+		return new TechnicalQaResponse(
+				List.of(new Scenario("TC-001", "AC-001", "HAPPY_PATH", "Guest is asked to register", "a guest",
+						"they choose to join", "they are asked to create an account", List.of()),
+						new Scenario("TC-002", "AC-001", "SECURITY", "Guest cannot join through the API",
+								"a guest without a session", "they call the join operation directly",
+								"the request is rejected", List.of()),
+						new Scenario("TC-003", "AC-002", "HAPPY_PATH", "Points after payment",
+								"a member with a paid order", "the payment is confirmed",
+								"points are credited; the amount is pending Q-1", List.of("Q-1"))),
+				List.of(), List.of(), List.of(), List.of());
+	}
+
+}

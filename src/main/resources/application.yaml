@@ -65,6 +65,12 @@ spring:
         # Distance used for similarity search; must match the index operator class in V2 (vector_cosine_ops).
         distance-type: cosine-distance
 
+logging:
+  pattern:
+    # Prefixes every log line with the analysis id of the running workflow (MDC key "analysisId",
+    # set by analysis.AnalysisOrchestrator); "-" outside an analysis.
+    correlation: "[%X{analysisId:--}] "
+
 reqpilot:
   dial:
     # Empty defaults make startup fail with a clear validation message when unset.

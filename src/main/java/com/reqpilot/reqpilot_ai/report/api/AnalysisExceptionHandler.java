@@ -1,0 +1,95 @@
+package com.reqpilot.reqpilot_ai.report.api;
+
+import java.util.List;
+import java.util.Map;
+
+import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
+import com.reqpilot.reqpilot_ai.analysis.AnalysisFailedException;
+import com.reqpilot.reqpilot_ai.requirement.RequirementNotFoundException;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+
+/**
+ * Maps analysis errors to RFC 9457 problem details ({@code application/problem+json}).
+ *
+ * <ul>
+ * <li>400: invalid body (Bean Validation, with the failing fields; domain preconditions) or
+ * unreadable JSON;</li>
+ * <li>404: unknown project or feature area;</li>
+ * <li>502: the LLM call failed or the model output was rejected by validation;</li>
+ * <li>500: anything else, without details.</li>
+ * </ul>
+ * Failed analyses carry {@code analysisId}, {@code failedStage} and {@code completedStages}.
+ * Responses never contain prompts, model output, provider bodies or rejected input values.
+ */
+@RestControllerAdvice(assignableTypes = AnalysisController.class)
+class AnalysisExceptionHandler extends ResponseEntityExceptionHandler {
+
+	private static final Logger log = LoggerFactory.getLogger(AnalysisExceptionHandler.class);
+
+	@Override
+	protected @Nullable ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
+			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, "The request has invalid fields.");
+		problem.setTitle("Invalid request");
+		List<Map<String, String>> errors = ex.getBindingResult()
+			.getFieldErrors()
+			.stream()
+			.map(error -> Map.of("field", error.getField(), "message", String.valueOf(error.getDefaultMessage())))
+			.toList();
+		problem.setProperty("errors", errors);
+		return handleExceptionInternal(ex, problem, headers, status, request);
+	}
+
+	@ExceptionHandler(InvalidAnalysisRequestException.class)
+	ResponseEntity<ProblemDetail> handleInvalidRequest(InvalidAnalysisRequestException ex) {
+		ProblemDetail problem = problem(HttpStatus.BAD_REQUEST, "Invalid request", ex.getMessage());
+		return ResponseEntity.status(problem.getStatus()).body(problem);
+	}
+
+	@ExceptionHandler(AnalysisFailedException.class)
+	ResponseEntity<ProblemDetail> handleAnalysisFailed(AnalysisFailedException ex) {
+		ProblemDetail problem = switch (ex.getCause()) {
+			case RequirementNotFoundException notFound ->
+				problem(HttpStatus.NOT_FOUND, "Project or feature area not found", notFound.getMessage());
+			case AgentOutputValidationException invalid -> {
+				ProblemDetail detail = problem(HttpStatus.BAD_GATEWAY, "AI output rejected",
+						"The output of " + invalid.getAgentName() + " failed validation.");
+				detail.setProperty("violations", invalid.getViolations());
+				yield detail;
+			}
+			case LlmGatewayException gatewayFailure -> problem(HttpStatus.BAD_GATEWAY, "AI service call failed",
+					"The call to the AI service failed.");
+			case null, default -> {
+				log.error("Analysis {} failed at stage {}", ex.getAnalysisId(), ex.getFailedStage(), ex);
+				yield problem(HttpStatus.INTERNAL_SERVER_ERROR, "Analysis failed", "The analysis failed unexpectedly.");
+			}
+		};
+		problem.setProperty("analysisId", ex.getAnalysisId());
+		problem.setProperty("failedStage", ex.getFailedStage());
+		problem.setProperty("completedStages", ex.getCompletedStages());
+		return ResponseEntity.status(problem.getStatus())
+			.header(AnalysisController.ANALYSIS_ID_HEADER, ex.getAnalysisId().toString())
+			.body(problem);
+	}
+
+	private static ProblemDetail problem(HttpStatus status, String title, String detail) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
+		problem.setTitle(title);
+		return problem;
+	}
+
+}

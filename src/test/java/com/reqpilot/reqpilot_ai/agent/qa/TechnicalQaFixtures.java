@@ -17,6 +17,13 @@ import com.reqpilot.reqpilot_ai.agent.RequirementBasis;
 import com.reqpilot.reqpilot_ai.agent.RequirementContext;
 import com.reqpilot.reqpilot_ai.agent.RequirementSpecification;
 import com.reqpilot.reqpilot_ai.agent.ScopeBoundary;
+import com.reqpilot.reqpilot_ai.agent.BlockedCriterion;
+import com.reqpilot.reqpilot_ai.agent.EdgeCase;
+import com.reqpilot.reqpilot_ai.agent.TechnicalQuestion;
+import com.reqpilot.reqpilot_ai.agent.TechnicalRisk;
+import com.reqpilot.reqpilot_ai.agent.TechnicalSpecification;
+import com.reqpilot.reqpilot_ai.agent.TestScenario;
+import com.reqpilot.reqpilot_ai.agent.TestScenarioType;
 import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaResponse.EdgeCaseItem;
 import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaResponse.Question;
 import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaResponse.Risk;
@@ -28,7 +35,7 @@ import com.reqpilot.reqpilot_ai.shared.provenance.SourceReference.SourceType;
  * A small Business Analyst result for the loyalty demo scenario and a valid Technical &amp; QA
  * answer for it. AC-001 and AC-002 are testable; AC-003 depends on the open question Q-2.
  */
-final class TechnicalQaFixtures {
+public final class TechnicalQaFixtures {
 
 	static final ContextSource JOIN = new ContextSource(SourceReference.userStory("US-LOY-01"), null, "LOYALTY", true,
 			"Join the loyalty programme", "Membership is free of charge. Guests cannot join without creating an account.");
@@ -44,7 +51,7 @@ final class TechnicalQaFixtures {
 			"What happens to points when an order is refunded?", "No source defines the effect of refunds on points.",
 			List.of());
 
-	static final RequirementContext CONTEXT = new RequirementContext(
+	public static final RequirementContext CONTEXT = new RequirementContext(
 			new AnalysisRequest("ECOMMERCE", "LOYALTY",
 					"Customers should be able to collect loyalty points for purchases and exchange them for discounts."),
 			new ProjectContext("ECOMMERCE", "Demo e-commerce platform", null, "LOYALTY", "Loyalty programme", null),
@@ -60,7 +67,7 @@ final class TechnicalQaFixtures {
 	static final Grounding ON_Q2 = new Grounding(RequirementBasis.PROPOSED, List.of(), List.of(), List.of(),
 			List.of("Q-2"));
 
-	static final RequirementSpecification SPECIFICATION = new RequirementSpecification(CONTEXT,
+	public static final RequirementSpecification SPECIFICATION = new RequirementSpecification(CONTEXT,
 			List.of(new BusinessRequirement("BR-001", "Only registered customers can be loyalty members.", FROM_F1),
 					new BusinessRequirement("BR-002", "Members collect points for paid orders.", ON_A1)),
 			List.of(new GeneratedUserStory("US-001", "BR-001", "a guest", "to be told that I need an account",
@@ -77,6 +84,30 @@ final class TechnicalQaFixtures {
 			List.of(CREDIT_AFTER_PAYMENT), List.of(REFUND_EFFECT), List.of(), "business-analyst/v1");
 
 	private TechnicalQaFixtures() {
+	}
+
+	/**
+	 * A valid result for {@link #SPECIFICATION}: AC-001 and AC-002 covered, AC-003 blocked by Q-2,
+	 * one risk, one edge case, one technical question.
+	 */
+	public static TechnicalSpecification technicalSpecification() {
+		return new TechnicalSpecification(SPECIFICATION,
+				List.of(new TestScenario("TC-001", "AC-001", TestScenarioType.HAPPY_PATH, "Guest is asked to register",
+						"a guest", "they open the loyalty section", "they are asked to create an account", List.of()),
+						new TestScenario("TC-002", "AC-002", TestScenarioType.IDEMPOTENCY, "Duplicate confirmation",
+								"a member whose payment confirmation arrives twice", "the second one is processed",
+								"points are credited only once", List.of()),
+						new TestScenario("TC-003", "AC-003", TestScenarioType.EDGE_CASE, "Refund",
+								"a member with credited points", "the order is refunded",
+								"the effect on points is pending Q-2", List.of("Q-2"))),
+				List.of(new BlockedCriterion("AC-003", List.of("Q-2"), "Refund effect on points is undecided.")),
+				List.of(new TechnicalRisk("TR-001", "Duplicate payment events may credit points twice.",
+						TechnicalRisk.Severity.HIGH, "Consider deduplicating payment events.", List.of("AC-002"),
+						List.of("TQ-001"))),
+				List.of(new EdgeCase("EC-001", "Confirmation delivered twice.", List.of("AC-002"), List.of("TC-002"))),
+				List.of(new TechnicalQuestion("TQ-001", "Which payment event triggers the credit?",
+						"Only assumed (A-1).", List.of("AC-002"))),
+				"technical-qa/v1");
 	}
 
 	/** Mutable lists, so tests can break single items. */

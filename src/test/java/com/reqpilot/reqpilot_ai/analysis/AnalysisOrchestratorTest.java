@@ -1,0 +1,130 @@
+package com.reqpilot.reqpilot_ai.analysis;
+
+import static com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaFixtures.CONTEXT;
+import static com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaFixtures.SPECIFICATION;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import com.reqpilot.reqpilot_ai.agent.Agent;
+import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
+import com.reqpilot.reqpilot_ai.agent.AnalysisRequest;
+import com.reqpilot.reqpilot_ai.agent.RequirementContext;
+import com.reqpilot.reqpilot_ai.agent.RequirementSpecification;
+import com.reqpilot.reqpilot_ai.agent.TechnicalSpecification;
+import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaFixtures;
+import com.reqpilot.reqpilot_ai.requirement.RequirementNotFoundException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.slf4j.MDC;
+
+class AnalysisOrchestratorTest {
+
+	private static final AnalysisRequest REQUEST = CONTEXT.request();
+
+	private final Agent<AnalysisRequest, RequirementContext> contextDiscovery = mockAgent("context-discovery");
+
+	private final Agent<RequirementContext, RequirementSpecification> businessAnalyst = mockAgent("business-analyst");
+
+	private final Agent<RequirementSpecification, TechnicalSpecification> technicalQa = mockAgent("technical-qa");
+
+	private final AnalysisOrchestrator orchestrator = new AnalysisOrchestrator(contextDiscovery, businessAnalyst,
+			technicalQa);
+
+	private final TechnicalSpecification technical = TechnicalQaFixtures.technicalSpecification();
+
+	@BeforeEach
+	void stubSuccessfulStages() {
+		given(contextDiscovery.execute(REQUEST)).willReturn(CONTEXT);
+		given(businessAnalyst.execute(CONTEXT)).willReturn(SPECIFICATION);
+		given(technicalQa.execute(SPECIFICATION)).willReturn(technical);
+	}
+
+	@Test
+	void runsTheThreeStagesInOrderAndHandsOverEachTypedOutput() {
+		AnalysisResult result = orchestrator.analyse(REQUEST);
+
+		InOrder order = inOrder(contextDiscovery, businessAnalyst, technicalQa);
+		order.verify(contextDiscovery).execute(REQUEST);
+		order.verify(businessAnalyst).execute(CONTEXT);
+		order.verify(technicalQa).execute(SPECIFICATION);
+		assertThat(result.technicalSpecification()).isSameAs(technical);
+		assertThat(result.requirementSpecification()).isSameAs(SPECIFICATION);
+		assertThat(result.requirementContext()).isSameAs(CONTEXT);
+	}
+
+	@Test
+	void recordsEveryStageWithAgentPromptVersionAndDuration() {
+		AnalysisResult result = orchestrator.analyse(REQUEST);
+
+		assertThat(result.stages()).extracting(StageExecution::stage)
+			.containsExactly(AnalysisStage.CONTEXT_DISCOVERY, AnalysisStage.BUSINESS_ANALYSIS,
+					AnalysisStage.TECHNICAL_QA);
+		assertThat(result.stages()).extracting(StageExecution::agent)
+			.containsExactly("context-discovery", "business-analyst", "technical-qa");
+		assertThat(result.stages()).extracting(StageExecution::promptVersion)
+			.containsExactly("context-discovery/v1", "business-analyst/v1", "technical-qa/v1");
+		assertThat(result.stages()).allSatisfy(stage -> assertThat(stage.durationMs()).isNotNegative());
+		assertThat(result.finishedAt()).isAfterOrEqualTo(result.startedAt());
+	}
+
+	@Test
+	void stopsAtTheFailingStage() {
+		var failure = new AgentOutputValidationException("business-analyst", List.of("userStories is missing"));
+		given(businessAnalyst.execute(any())).willThrow(failure);
+
+		assertThatThrownBy(() -> orchestrator.analyse(REQUEST)).isInstanceOf(AnalysisFailedException.class)
+			.hasCause(failure)
+			.satisfies(ex -> {
+				var failed = (AnalysisFailedException) ex;
+				assertThat(failed.getFailedStage()).isEqualTo(AnalysisStage.BUSINESS_ANALYSIS);
+				assertThat(failed.getCompletedStages()).extracting(StageExecution::stage)
+					.containsExactly(AnalysisStage.CONTEXT_DISCOVERY);
+				assertThat(failed.getAnalysisId()).isNotNull();
+			});
+		verify(technicalQa, never()).execute(any());
+	}
+
+	@Test
+	void runsNoAgentAfterAFailedContextDiscovery() {
+		given(contextDiscovery.execute(any())).willThrow(new RequirementNotFoundException("Project X does not exist"));
+
+		assertThatThrownBy(() -> orchestrator.analyse(REQUEST)).isInstanceOf(AnalysisFailedException.class)
+			.satisfies(ex -> assertThat(((AnalysisFailedException) ex).getCompletedStages()).isEmpty());
+		verify(businessAnalyst, never()).execute(any());
+		verify(technicalQa, never()).execute(any());
+	}
+
+	@Test
+	void usesANewAnalysisIdPerRunAsLoggingCorrelationId() {
+		AtomicReference<String> idDuringRun = new AtomicReference<>();
+		given(businessAnalyst.execute(CONTEXT)).willAnswer(invocation -> {
+			idDuringRun.set(MDC.get(AnalysisOrchestrator.MDC_KEY));
+			return SPECIFICATION;
+		});
+
+		AnalysisResult first = orchestrator.analyse(REQUEST);
+		AnalysisResult second = orchestrator.analyse(REQUEST);
+
+		assertThat(idDuringRun.get()).isEqualTo(second.analysisId().toString());
+		assertThat(first.analysisId()).isNotEqualTo(second.analysisId());
+		assertThat(MDC.get(AnalysisOrchestrator.MDC_KEY)).isNull();
+	}
+
+	@SuppressWarnings("unchecked")
+	private static <I, O> Agent<I, O> mockAgent(String name) {
+		Agent<I, O> agent = mock(Agent.class);
+		given(agent.name()).willReturn(name);
+		return agent;
+	}
+
+}
