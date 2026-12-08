@@ -3,6 +3,7 @@ package com.reqpilot.reqpilot_ai.agent;
 import static com.reqpilot.reqpilot_ai.shared.DomainPreconditions.requireText;
 
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -80,8 +81,8 @@ public record RequirementSpecification(RequirementContext context, List<Business
 			.collect(Collectors.toSet());
 		storyIds.forEach(id -> require(storiesWithCriteria.contains(id), id + " has no acceptance criterion"));
 
-		require(assumptions.containsAll(context.assumptions()), "assumptions of the context must be preserved");
-		require(clarificationQuestions.containsAll(context.clarificationQuestions()),
+		require(Set.copyOf(assumptions).containsAll(context.assumptions()), "assumptions of the context must be preserved");
+		require(Set.copyOf(clarificationQuestions).containsAll(context.clarificationQuestions()),
 				"clarification questions of the context must be preserved");
 
 		Set<String> factIds = context.confirmedFacts().stream().map(ConfirmedFact::id).collect(Collectors.toSet());
@@ -106,6 +107,25 @@ public record RequirementSpecification(RequirementContext context, List<Business
 	/** Acceptance criteria of the given story, in specification order. */
 	public List<GeneratedAcceptanceCriterion> criteriaOf(String userStoryId) {
 		return acceptanceCriteria.stream().filter(criterion -> criterion.userStoryId().equals(userStoryId)).toList();
+	}
+
+	/**
+	 * Open questions the given acceptance criterion depends on: its own, then those of its user
+	 * story and business requirement (a criterion inherits its parents' undecided rules). Empty for
+	 * an unknown id.
+	 */
+	public List<String> openQuestionsOf(String acceptanceCriterionId) {
+		Set<String> questions = new LinkedHashSet<>();
+		acceptanceCriteria.stream().filter(criterion -> criterion.id().equals(acceptanceCriterionId)).forEach(criterion -> {
+			questions.addAll(criterion.grounding().questionIds());
+			userStories.stream().filter(story -> story.id().equals(criterion.userStoryId())).forEach(story -> {
+				questions.addAll(story.grounding().questionIds());
+				businessRequirements.stream()
+					.filter(requirement -> requirement.id().equals(story.businessRequirementId()))
+					.forEach(requirement -> questions.addAll(requirement.grounding().questionIds()));
+			});
+		});
+		return List.copyOf(questions);
 	}
 
 	private static void checkGrounding(String itemId, Grounding grounding, Set<String> factIds,

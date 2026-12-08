@@ -19,6 +19,7 @@ import com.reqpilot.reqpilot_ai.agent.ContextSource;
 import com.reqpilot.reqpilot_ai.agent.GeneratedAcceptanceCriterion;
 import com.reqpilot.reqpilot_ai.agent.GeneratedUserStory;
 import com.reqpilot.reqpilot_ai.agent.Grounding;
+import com.reqpilot.reqpilot_ai.agent.OutputChecks;
 import com.reqpilot.reqpilot_ai.agent.RequirementBasis;
 import com.reqpilot.reqpilot_ai.agent.RequirementContext;
 import com.reqpilot.reqpilot_ai.agent.ScopeBoundary;
@@ -78,12 +79,9 @@ final class BusinessAnalystOutputMapper {
 
 	private final Set<String> questionIds = new HashSet<>();
 
-	/** Ids of the existing requirements; generated ids must not reuse them. */
-	private final Set<String> existingIds;
-
 	private final List<String> factOrder;
 
-	private final List<String> violations = new ArrayList<>();
+	private final OutputChecks checks;
 
 	private int downgradedItems;
 
@@ -94,7 +92,7 @@ final class BusinessAnalystOutputMapper {
 		this.factsById = context.confirmedFacts()
 			.stream()
 			.collect(Collectors.toMap(ConfirmedFact::id, Function.identity()));
-		this.existingIds = sourcesById.keySet();
+		this.checks = new OutputChecks(MAX_ITEMS_PER_LIST, sourcesById.keySet());
 		this.factOrder = context.confirmedFacts().stream().map(ConfirmedFact::id).toList();
 	}
 
@@ -103,14 +101,14 @@ final class BusinessAnalystOutputMapper {
 	}
 
 	private Mapping mapResponse(BusinessAnalystResponse response, RequirementContext context) {
-		var requirementItems = requireList(response.businessRequirements(), "businessRequirements");
-		var storyItems = requireList(response.userStories(), "userStories");
-		var criterionItems = requireList(response.acceptanceCriteria(), "acceptanceCriteria");
-		var scopeItems = requireList(response.scopeBoundaries(), "scopeBoundaries");
-		var newAssumptionItems = optionalList(response.additionalAssumptions(), "additionalAssumptions");
-		var newQuestionItems = optionalList(response.additionalQuestions(), "additionalQuestions");
+		var requirementItems = checks.requireList(response.businessRequirements(), "businessRequirements");
+		var storyItems = checks.requireList(response.userStories(), "userStories");
+		var criterionItems = checks.requireList(response.acceptanceCriteria(), "acceptanceCriteria");
+		var scopeItems = checks.requireList(response.scopeBoundaries(), "scopeBoundaries");
+		var newAssumptionItems = checks.optionalList(response.additionalAssumptions(), "additionalAssumptions");
+		var newQuestionItems = checks.optionalList(response.additionalQuestions(), "additionalQuestions");
 		if (response.businessRequirements() != null && response.businessRequirements().isEmpty()) {
-			violations.add("businessRequirements is empty");
+			checks.add("businessRequirements is empty");
 		}
 
 		List<Assumption> assumptions = new ArrayList<>(context.assumptions());
@@ -118,10 +116,10 @@ final class BusinessAnalystOutputMapper {
 		for (int i = 0; i < newAssumptionItems.size(); i++) {
 			String path = "additionalAssumptions[" + i + "]";
 			var item = newAssumptionItems.get(i);
-			if (requireItem(item, path)) {
-				String id = requireId(item.id(), ASSUMPTION_ID, path, assumptionIds);
-				String statement = requireText(item.statement(), path + ".statement");
-				String rationale = requireText(item.rationale(), path + ".rationale");
+			if (checks.requireItem(item, path)) {
+				String id = checks.requireId(item.id(), ASSUMPTION_ID, path, assumptionIds);
+				String statement = checks.requireText(item.statement(), path + ".statement");
+				String rationale = checks.requireText(item.rationale(), path + ".rationale");
 				List<SourceReference> basedOn = sources(item.basedOnSourceIds(), path + ".basedOnSourceIds");
 				if (id != null && statement != null && rationale != null) {
 					assumptions.add(new Assumption(id, statement, rationale, basedOn));
@@ -134,10 +132,10 @@ final class BusinessAnalystOutputMapper {
 		for (int i = 0; i < newQuestionItems.size(); i++) {
 			String path = "additionalQuestions[" + i + "]";
 			var item = newQuestionItems.get(i);
-			if (requireItem(item, path)) {
-				String id = requireId(item.id(), QUESTION_ID, path, questionIds);
-				String question = requireText(item.question(), path + ".question");
-				String rationale = requireText(item.rationale(), path + ".rationale");
+			if (checks.requireItem(item, path)) {
+				String id = checks.requireId(item.id(), QUESTION_ID, path, questionIds);
+				String question = checks.requireText(item.question(), path + ".question");
+				String rationale = checks.requireText(item.rationale(), path + ".rationale");
 				List<SourceReference> related = sources(item.relatedSourceIds(), path + ".relatedSourceIds");
 				if (id != null && question != null && rationale != null) {
 					questions.add(new ClarificationQuestion(id, question, rationale, related));
@@ -150,9 +148,9 @@ final class BusinessAnalystOutputMapper {
 		for (int i = 0; i < requirementItems.size(); i++) {
 			String path = "businessRequirements[" + i + "]";
 			var item = requirementItems.get(i);
-			if (requireItem(item, path)) {
-				String id = requireId(item.id(), BusinessRequirement.ID_FORMAT, path, requirementIds);
-				String statement = requireText(item.statement(), path + ".statement");
+			if (checks.requireItem(item, path)) {
+				String id = checks.requireId(item.id(), BusinessRequirement.ID_FORMAT, path, requirementIds);
+				String statement = checks.requireText(item.statement(), path + ".statement");
 				Grounding grounding = grounding(item.basis(), item.factIds(), item.sourceIds(), item.assumptionIds(),
 						item.questionIds(), path);
 				if (id != null && statement != null && grounding != null) {
@@ -166,13 +164,13 @@ final class BusinessAnalystOutputMapper {
 		for (int i = 0; i < storyItems.size(); i++) {
 			String path = "userStories[" + i + "]";
 			var item = storyItems.get(i);
-			if (requireItem(item, path)) {
-				String id = requireId(item.id(), GeneratedUserStory.ID_FORMAT, path, storyIds);
-				String parent = requireParent(item.businessRequirementId(), requirementIds,
+			if (checks.requireItem(item, path)) {
+				String id = checks.requireId(item.id(), GeneratedUserStory.ID_FORMAT, path, storyIds);
+				String parent = checks.requireParent(item.businessRequirementId(), requirementIds,
 						path + ".businessRequirementId");
-				String role = clean(requireText(item.role(), path + ".role"), "as ");
-				String capability = clean(requireText(item.capability(), path + ".capability"), "i want ");
-				String benefit = clean(requireText(item.benefit(), path + ".benefit"), "so that ");
+				String role = OutputChecks.stripKeyword(checks.requireText(item.role(), path + ".role"), "as ");
+				String capability = OutputChecks.stripKeyword(checks.requireText(item.capability(), path + ".capability"), "i want ");
+				String benefit = OutputChecks.stripKeyword(checks.requireText(item.benefit(), path + ".benefit"), "so that ");
 				Grounding grounding = grounding(item.basis(), item.factIds(), item.sourceIds(), item.assumptionIds(),
 						item.questionIds(), path);
 				if (id != null && parent != null && role != null && capability != null && benefit != null
@@ -187,12 +185,12 @@ final class BusinessAnalystOutputMapper {
 		for (int i = 0; i < criterionItems.size(); i++) {
 			String path = "acceptanceCriteria[" + i + "]";
 			var item = criterionItems.get(i);
-			if (requireItem(item, path)) {
-				String id = requireId(item.id(), GeneratedAcceptanceCriterion.ID_FORMAT, path, criterionIds);
-				String parent = requireParent(item.userStoryId(), storyIds, path + ".userStoryId");
-				String given = clean(requireText(item.given(), path + ".given"), "given ");
-				String when = clean(requireText(item.when(), path + ".when"), "when ");
-				String then = clean(requireText(item.then(), path + ".then"), "then ");
+			if (checks.requireItem(item, path)) {
+				String id = checks.requireId(item.id(), GeneratedAcceptanceCriterion.ID_FORMAT, path, criterionIds);
+				String parent = checks.requireParent(item.userStoryId(), storyIds, path + ".userStoryId");
+				String given = OutputChecks.stripKeyword(checks.requireText(item.given(), path + ".given"), "given ");
+				String when = OutputChecks.stripKeyword(checks.requireText(item.when(), path + ".when"), "when ");
+				String then = OutputChecks.stripKeyword(checks.requireText(item.then(), path + ".then"), "then ");
 				Grounding grounding = grounding(item.basis(), item.factIds(), item.sourceIds(), item.assumptionIds(),
 						item.questionIds(), path);
 				if (id != null && parent != null && given != null && when != null && then != null
@@ -206,9 +204,9 @@ final class BusinessAnalystOutputMapper {
 		for (int i = 0; i < scopeItems.size(); i++) {
 			String path = "scopeBoundaries[" + i + "]";
 			var item = scopeItems.get(i);
-			if (requireItem(item, path)) {
-				ScopeBoundary.Kind kind = parseEnum(ScopeBoundary.Kind.class, item.kind(), path + ".kind");
-				String description = requireText(item.description(), path + ".description");
+			if (checks.requireItem(item, path)) {
+				ScopeBoundary.Kind kind = checks.parseEnum(ScopeBoundary.Kind.class, item.kind(), path + ".kind");
+				String description = checks.requireText(item.description(), path + ".description");
 				Grounding grounding = grounding(item.basis(), item.factIds(), item.sourceIds(), item.assumptionIds(),
 						item.questionIds(), path);
 				if (kind != null && description != null && grounding != null) {
@@ -222,16 +220,16 @@ final class BusinessAnalystOutputMapper {
 			.collect(Collectors.toSet());
 		requirementIds.stream()
 			.filter(id -> !requirementsWithStories.contains(id))
-			.forEach(id -> violations.add(id + " has no user story"));
+			.forEach(id -> checks.add(id + " has no user story"));
 		Set<String> storiesWithCriteria = criteria.stream()
 			.map(GeneratedAcceptanceCriterion::userStoryId)
 			.collect(Collectors.toSet());
 		storyIds.stream()
 			.filter(id -> !storiesWithCriteria.contains(id))
-			.forEach(id -> violations.add(id + " has no acceptance criterion"));
+			.forEach(id -> checks.add(id + " has no acceptance criterion"));
 
-		if (!violations.isEmpty()) {
-			return new Invalid(violations);
+		if (checks.hasViolations()) {
+			return new Invalid(checks.violations());
 		}
 		Set<String> addressed = new HashSet<>();
 		requirements.forEach(item -> addressed.addAll(item.grounding().factIds()));
@@ -250,13 +248,13 @@ final class BusinessAnalystOutputMapper {
 	private @Nullable Grounding grounding(@Nullable String basisValue, @Nullable List<String> factIds,
 			@Nullable List<String> sourceIds, @Nullable List<String> itemAssumptionIds,
 			@Nullable List<String> itemQuestionIds, String path) {
-		int violationsBefore = violations.size();
-		RequirementBasis basis = parseEnum(RequirementBasis.class, basisValue, path + ".basis");
-		List<String> facts = knownIds(factIds, factsById.keySet(), path + ".factIds");
+		int violationsBefore = checks.count();
+		RequirementBasis basis = checks.parseEnum(RequirementBasis.class, basisValue, path + ".basis");
+		List<String> facts = checks.knownIds(factIds, factsById.keySet(), path + ".factIds");
 		List<SourceReference> direct = sources(sourceIds, path + ".sourceIds");
-		List<String> assumptions = knownIds(itemAssumptionIds, assumptionIds, path + ".assumptionIds");
-		List<String> questions = knownIds(itemQuestionIds, questionIds, path + ".questionIds");
-		if (violations.size() > violationsBefore) {
+		List<String> assumptions = checks.knownIds(itemAssumptionIds, assumptionIds, path + ".assumptionIds");
+		List<String> questions = checks.knownIds(itemQuestionIds, questionIds, path + ".questionIds");
+		if (checks.count() > violationsBefore) {
 			return null;
 		}
 		Map<String, SourceReference> sources = new LinkedHashMap<>();
@@ -273,119 +271,10 @@ final class BusinessAnalystOutputMapper {
 		return new Grounding(basis, facts, List.copyOf(sources.values()), assumptions, questions);
 	}
 
-	private <T> List<T> requireList(@Nullable List<T> list, String field) {
-		if (list == null) {
-			violations.add(field + " is missing");
-			return List.of();
-		}
-		return optionalList(list, field);
-	}
-
-	private <T> List<T> optionalList(@Nullable List<T> list, String field) {
-		if (list == null) {
-			return List.of();
-		}
-		if (list.size() > MAX_ITEMS_PER_LIST) {
-			violations.add(field + " has " + list.size() + " items, at most " + MAX_ITEMS_PER_LIST + " are allowed");
-			return List.of();
-		}
-		return list;
-	}
-
-	private boolean requireItem(@Nullable Object item, String path) {
-		if (item == null) {
-			violations.add(path + " is missing");
-			return false;
-		}
-		return true;
-	}
-
-	private @Nullable String requireText(@Nullable String value, String path) {
-		if (value == null || value.isBlank()) {
-			violations.add(path + " is missing");
-			return null;
-		}
-		return value.strip();
-	}
-
-	/** Checks format and uniqueness; registers the id in {@code taken}. */
-	private @Nullable String requireId(@Nullable String value, Pattern format, String path, Set<String> taken) {
-		String id = requireText(value, path + ".id");
-		if (id == null) {
-			return null;
-		}
-		if (!format.matcher(id).matches()) {
-			violations.add(path + ".id must match " + format.pattern());
-			return null;
-		}
-		if (existingIds.contains(id)) {
-			violations.add(path + ".id " + id + " is already the id of an existing requirement");
-			return null;
-		}
-		if (!taken.add(id)) {
-			violations.add(path + ".id duplicates " + id);
-			return null;
-		}
-		return id;
-	}
-
-	private @Nullable String requireParent(@Nullable String value, Set<String> parentIds, String path) {
-		String id = requireText(value, path);
-		if (id != null && !parentIds.contains(id)) {
-			violations.add(path + " does not refer to a defined item");
-			return null;
-		}
-		return id;
-	}
-
-	private <E extends Enum<E>> @Nullable E parseEnum(Class<E> type, @Nullable String value, String path) {
-		String text = requireText(value, path);
-		if (text == null) {
-			return null;
-		}
-		for (E constant : type.getEnumConstants()) {
-			if (constant.name().equalsIgnoreCase(text)) {
-				return constant;
-			}
-		}
-		violations.add(path + " must be one of " + List.of(type.getEnumConstants()));
-		return null;
-	}
-
-	private List<String> knownIds(@Nullable List<String> ids, Set<String> known, String path) {
-		if (ids == null) {
-			return List.of();
-		}
-		Set<String> result = new LinkedHashSet<>();
-		for (int i = 0; i < ids.size(); i++) {
-			String id = ids.get(i) == null ? null : ids.get(i).strip();
-			if (id == null || !known.contains(id)) {
-				violations.add(path + "[" + i + "] is not a known id");
-			}
-			else {
-				result.add(id);
-			}
-		}
-		return List.copyOf(result);
-	}
-
 	private List<SourceReference> sources(@Nullable List<String> ids, String path) {
-		return knownIds(ids, sourcesById.keySet(), path).stream()
+		return checks.knownIds(ids, sourcesById.keySet(), path).stream()
 			.map(id -> sourcesById.get(id).reference())
 			.toList();
-	}
-
-	/** Removes a leading keyword the field must not repeat and trailing punctuation. */
-	private static @Nullable String clean(@Nullable String value, String keyword) {
-		if (value == null) {
-			return null;
-		}
-		String cleaned = value.strip();
-		if (cleaned.regionMatches(true, 0, keyword, 0, keyword.length())) {
-			cleaned = cleaned.substring(keyword.length()).strip();
-		}
-		cleaned = cleaned.replaceAll("[\\s.,;]+$", "");
-		return cleaned.isEmpty() ? value.strip() : cleaned;
 	}
 
 }

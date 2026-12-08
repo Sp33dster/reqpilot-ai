@@ -6,17 +6,12 @@ import java.util.Map;
 
 import com.reqpilot.reqpilot_ai.agent.Agent;
 import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
-import com.reqpilot.reqpilot_ai.agent.Assumption;
-import com.reqpilot.reqpilot_ai.agent.ClarificationQuestion;
-import com.reqpilot.reqpilot_ai.agent.ConfirmedFact;
-import com.reqpilot.reqpilot_ai.agent.KnowledgeGap;
 import com.reqpilot.reqpilot_ai.agent.PromptData;
 import com.reqpilot.reqpilot_ai.agent.PromptTemplate;
 import com.reqpilot.reqpilot_ai.agent.RequirementContext;
 import com.reqpilot.reqpilot_ai.agent.RequirementSpecification;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmPrompt;
-import com.reqpilot.reqpilot_ai.shared.provenance.SourceReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -99,51 +94,13 @@ public class BusinessAnalystAgent implements Agent<RequirementContext, Requireme
 		Map<String, Object> values = new LinkedHashMap<>();
 		values.put("featureBrief", context.request().featureDescription());
 		values.put("project", PromptData.project(context.project()));
-		values.put("confirmedFacts", context.confirmedFacts().stream().map(BusinessAnalystAgent::fact).toList());
+		values.put("confirmedFacts", context.confirmedFacts().stream().map(PromptData::fact).toList());
 		values.put("existingRequirements", PromptData.sources(context.sources()));
-		values.put("knowledgeGaps", context.knowledgeGaps().stream().map(BusinessAnalystAgent::gap).toList());
-		values.put("assumptions", context.assumptions().stream().map(BusinessAnalystAgent::assumption).toList());
+		values.put("knowledgeGaps", context.knowledgeGaps().stream().map(PromptData::gap).toList());
+		values.put("assumptions", context.assumptions().stream().map(PromptData::assumption).toList());
 		values.put("clarificationQuestions",
-				context.clarificationQuestions().stream().map(BusinessAnalystAgent::question).toList());
+				context.clarificationQuestions().stream().map(PromptData::question).toList());
 		return template.render(values);
-	}
-
-	private static Map<String, Object> fact(ConfirmedFact fact) {
-		List<Map<String, Object>> sources = fact.sources().stream().map(BusinessAnalystAgent::citation).toList();
-		return ordered("id", fact.id(), "statement", fact.statement(), "sources", sources);
-	}
-
-	/** Key/value pairs in a map with stable iteration order, so the prompt is deterministic. */
-	private static Map<String, Object> ordered(Object... keysAndValues) {
-		Map<String, Object> json = new LinkedHashMap<>();
-		for (int i = 0; i < keysAndValues.length; i += 2) {
-			json.put((String) keysAndValues[i], keysAndValues[i + 1]);
-		}
-		return json;
-	}
-
-	private static Map<String, Object> citation(SourceReference reference) {
-		Map<String, Object> json = new LinkedHashMap<>();
-		json.put("id", reference.sourceId());
-		if (reference.excerpt() != null) {
-			json.put("excerpt", reference.excerpt());
-		}
-		return json;
-	}
-
-	private static Map<String, Object> gap(KnowledgeGap gap) {
-		return ordered("id", gap.id(), "description", gap.description(), "relatedSourceIds",
-				PromptData.sourceIds(gap.relatedSources()));
-	}
-
-	private static Map<String, Object> assumption(Assumption assumption) {
-		return ordered("id", assumption.id(), "statement", assumption.statement(), "rationale", assumption.rationale(),
-				"basedOnSourceIds", PromptData.sourceIds(assumption.basedOn()));
-	}
-
-	private static Map<String, Object> question(ClarificationQuestion question) {
-		return ordered("id", question.id(), "question", question.question(), "rationale", question.rationale(),
-				"relatedSourceIds", PromptData.sourceIds(question.relatedSources()));
 	}
 
 }

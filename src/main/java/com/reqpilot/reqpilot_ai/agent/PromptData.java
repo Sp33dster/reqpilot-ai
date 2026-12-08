@@ -50,6 +50,44 @@ public final class PromptData {
 		return references.stream().map(SourceReference::sourceId).toList();
 	}
 
+	public static Map<String, Object> fact(ConfirmedFact fact) {
+		List<Map<String, Object>> sources = fact.sources().stream().map(PromptData::citation).toList();
+		return ordered("id", fact.id(), "statement", fact.statement(), "sources", sources);
+	}
+
+	/** Key/value pairs in a map with stable iteration order, so the prompt is deterministic. */
+	public static Map<String, Object> ordered(Object... keysAndValues) {
+		Map<String, Object> json = new LinkedHashMap<>();
+		for (int i = 0; i < keysAndValues.length; i += 2) {
+			json.put((String) keysAndValues[i], keysAndValues[i + 1]);
+		}
+		return json;
+	}
+
+	private static Map<String, Object> citation(SourceReference reference) {
+		Map<String, Object> json = new LinkedHashMap<>();
+		json.put("id", reference.sourceId());
+		if (reference.excerpt() != null) {
+			json.put("excerpt", reference.excerpt());
+		}
+		return json;
+	}
+
+	public static Map<String, Object> gap(KnowledgeGap gap) {
+		return ordered("id", gap.id(), "description", gap.description(), "relatedSourceIds",
+				sourceIds(gap.relatedSources()));
+	}
+
+	public static Map<String, Object> assumption(Assumption assumption) {
+		return ordered("id", assumption.id(), "statement", assumption.statement(), "rationale", assumption.rationale(),
+				"basedOnSourceIds", sourceIds(assumption.basedOn()));
+	}
+
+	public static Map<String, Object> question(ClarificationQuestion question) {
+		return ordered("id", question.id(), "question", question.question(), "rationale", question.rationale(),
+				"relatedSourceIds", sourceIds(question.relatedSources()));
+	}
+
 	private static void putIfPresent(Map<String, Object> json, String key, Object value) {
 		if (value != null) {
 			json.put(key, value);
