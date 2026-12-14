@@ -10,7 +10,8 @@ import com.reqpilot.reqpilot_ai.requirement.UserStory;
 import com.reqpilot.reqpilot_ai.shared.provenance.SourceReference.SourceType;
 
 /**
- * Deterministic selection of the existing requirements given to the agent (no RAG yet).
+ * Deterministic selection of the existing requirements given to the agent; document chunks are
+ * added separately by {@link KnowledgeContextProvider}.
  *
  * <ul>
  * <li>Only the requested project (other projects are never read).</li>

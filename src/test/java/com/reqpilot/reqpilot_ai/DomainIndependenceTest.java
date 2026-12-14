@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -43,6 +44,39 @@ class DomainIndependenceTest {
 		List<String> violations = javaFiles(module).flatMap(file -> lines(file).stream()
 			.filter(line -> FORBIDDEN_IMPORTS.stream().anyMatch(line.strip()::startsWith))
 			.map(line -> SOURCES.relativize(file) + ": " + line.strip())).toList();
+
+		assertThat(violations).isEmpty();
+	}
+
+	/**
+	 * The knowledge module may use Spring AI's vector store and tokenizer (inside the module only),
+	 * but embeds only through {@code shared.llm.EmbeddingGateway}: no embedding or chat model types,
+	 * no provider SDK, no adapter.
+	 */
+	@Test
+	void knowledgeModuleEmbedsOnlyThroughTheGateway() {
+		Path module = SOURCES.resolve("knowledge");
+		assertThat(module).isDirectory();
+		List<String> forbidden = List.of("import org.springframework.ai.embedding.", "import org.springframework.ai.chat.",
+				"import org.springframework.ai.model.", "import org.springframework.ai.openai.", "import com.openai.",
+				"import com.reqpilot.reqpilot_ai.integration.");
+
+		List<String> violations = javaFiles(module).flatMap(file -> lines(file).stream()
+			.filter(line -> forbidden.stream().anyMatch(line.strip()::startsWith))
+			.map(line -> SOURCES.relativize(file) + ": " + line.strip())).toList();
+
+		assertThat(violations).isEmpty();
+	}
+
+	/** The public API of the knowledge module (root package) exposes no Spring AI types. */
+	@Test
+	void knowledgeApiHasNoSpringAiTypes() {
+		List<String> violations = javaFiles(SOURCES.resolve("knowledge")).filter(
+				file -> file.getParent().equals(SOURCES.resolve("knowledge")))
+			.flatMap(file -> lines(file).stream()
+				.filter(line -> line.strip().startsWith("import org.springframework.ai."))
+				.map(line -> SOURCES.relativize(file) + ": " + line.strip()))
+			.toList();
 
 		assertThat(violations).isEmpty();
 	}

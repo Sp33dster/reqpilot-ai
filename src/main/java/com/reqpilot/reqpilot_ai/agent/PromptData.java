@@ -46,6 +46,16 @@ public final class PromptData {
 		return sources.stream().map(PromptData::source).toList();
 	}
 
+	/** The existing user stories and acceptance criteria among {@code sources}, in order. */
+	public static List<Map<String, Object>> requirementSources(List<ContextSource> sources) {
+		return sources.stream().filter(source -> !source.isDocumentChunk()).map(PromptData::source).toList();
+	}
+
+	/** The knowledge document chunks among {@code sources}, in order. */
+	public static List<Map<String, Object>> documentSources(List<ContextSource> sources) {
+		return sources.stream().filter(ContextSource::isDocumentChunk).map(PromptData::source).toList();
+	}
+
 	public static List<String> sourceIds(List<SourceReference> references) {
 		return references.stream().map(SourceReference::sourceId).toList();
 	}

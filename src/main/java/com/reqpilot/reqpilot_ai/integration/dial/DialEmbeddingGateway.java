@@ -21,12 +21,21 @@ class DialEmbeddingGateway implements EmbeddingGateway {
 
 	private final int batchSize;
 
-	DialEmbeddingGateway(EmbeddingModel embeddingModel, int batchSize) {
+	private final String deployment;
+
+	DialEmbeddingGateway(EmbeddingModel embeddingModel, int batchSize, String deployment) {
 		if (batchSize < 1) {
 			throw new IllegalArgumentException("batchSize must be positive");
 		}
 		this.embeddingModel = embeddingModel;
 		this.batchSize = batchSize;
+		this.deployment = deployment;
+	}
+
+	/** The DIAL deployment name ({@code spring.ai.openai.embedding.model}). */
+	@Override
+	public String modelId() {
+		return deployment;
 	}
 
 	@Override

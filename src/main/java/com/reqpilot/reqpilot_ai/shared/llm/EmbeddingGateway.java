@@ -19,4 +19,10 @@ public interface EmbeddingGateway {
 	 */
 	List<float[]> embedAll(List<String> texts);
 
+	/**
+	 * @return id of the embedding model, e.g. a deployment name; recorded with stored vectors, so
+	 * a model change can be detected. Never a secret.
+	 */
+	String modelId();
+
 }

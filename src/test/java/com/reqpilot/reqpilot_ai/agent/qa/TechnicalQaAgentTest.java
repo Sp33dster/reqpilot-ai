@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
 import com.reqpilot.reqpilot_ai.agent.BlockedCriterion;
@@ -46,7 +47,7 @@ class TechnicalQaAgentTest {
 		TechnicalSpecification spec = execute(validAnswer());
 
 		assertThat(spec.specification()).isSameAs(SPECIFICATION);
-		assertThat(spec.promptVersion()).isEqualTo("technical-qa/v1");
+		assertThat(spec.promptVersion()).isEqualTo("technical-qa/v2");
 		assertThat(spec.testScenarios()).extracting(TestScenario::id)
 			.containsExactly("TC-001", "TC-002", "TC-003", "TC-004", "TC-005");
 		assertThat(spec.scenariosFor("AC-001")).extracting(TestScenario::type)
@@ -212,6 +213,33 @@ class TechnicalQaAgentTest {
 		assertThat(agent.render(specification).userMessage()).contains(
 				"\"blockedCriteria\": [{\"acceptanceCriterionId\":\"AC-002\",\"questionIds\":[\"Q-2\"]},"
 						+ "{\"acceptanceCriterionId\":\"AC-003\",\"questionIds\":[\"Q-2\"]}]");
+	}
+
+	@Test
+	void passesDocumentChunksAsDocumentSources() {
+		RequirementContext base = SPECIFICATION.context();
+		var chunk = new ContextSource(
+				new SourceReference(SourceReference.SourceType.DOCUMENT_CHUNK, "api-conventions#5", null), null, null,
+				true, "API conventions › Idempotency and concurrency (api-conventions v3.0)",
+				"Requests that create orders, payments or refunds require an Idempotency-Key header.");
+		var context = new RequirementContext(base.request(), base.project(),
+				Stream.concat(base.sources().stream(), Stream.of(chunk)).toList(),
+				base.confirmedFacts(), base.knowledgeGaps(), base.assumptions(), base.clarificationQuestions(),
+				base.promptVersion());
+		var specification = new RequirementSpecification(context, SPECIFICATION.businessRequirements(),
+				SPECIFICATION.userStories(), SPECIFICATION.acceptanceCriteria(), SPECIFICATION.scopeBoundaries(),
+				SPECIFICATION.assumptions(), SPECIFICATION.clarificationQuestions(), SPECIFICATION.unaddressedFactIds(),
+				SPECIFICATION.promptVersion());
+
+		LlmPrompt prompt = agent.render(specification);
+
+		String data = prompt.userMessage();
+		assertThat(data.substring(data.indexOf("\"existingRequirements\""), data.indexOf("\"documentSources\"")))
+			.contains("\"id\":\"US-LOY-01\"")
+			.doesNotContain("api-conventions#5");
+		assertThat(data.substring(data.indexOf("\"documentSources\"")))
+			.startsWith("\"documentSources\": [{\"id\":\"api-conventions#5\",\"type\":\"DOCUMENT_CHUNK\"");
+		assertThat(prompt.systemInstruction()).contains("CONFIRMED sections are binding project");
 	}
 
 	@Test

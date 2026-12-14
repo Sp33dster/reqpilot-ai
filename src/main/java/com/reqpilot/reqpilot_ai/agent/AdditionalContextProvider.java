@@ -3,8 +3,9 @@ package com.reqpilot.reqpilot_ai.agent;
 import java.util.List;
 
 /**
- * Extension point for evidence beyond the project's user stories, e.g. document chunks
- * retrieved by similarity search (RAG, planned). No implementation exists yet.
+ * Extension point for evidence beyond the project's user stories. Implemented by
+ * {@code discovery.KnowledgeContextProvider}: knowledge document chunks retrieved by similarity
+ * search (RAG).
  *
  * <p>Returned sources need ids that are unique across all sources of an analysis, and are
  * treated as untrusted data like every other source.

@@ -7,6 +7,7 @@ import static com.reqpilot.reqpilot_ai.agent.analyst.BusinessAnalystFixtures.REF
 import static com.reqpilot.reqpilot_ai.agent.analyst.BusinessAnalystFixtures.validAnswer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
@@ -52,7 +53,7 @@ class BusinessAnalystAgentTest {
 		RequirementSpecification spec = execute(validAnswer());
 
 		assertThat(spec.context()).isSameAs(CONTEXT);
-		assertThat(spec.promptVersion()).isEqualTo("business-analyst/v1");
+		assertThat(spec.promptVersion()).isEqualTo("business-analyst/v2");
 		assertThat(spec.businessRequirements()).extracting("id").containsExactly("BR-001", "BR-002");
 		assertThat(spec.storiesOf("BR-001")).extracting(GeneratedUserStory::id).containsExactly("US-001");
 		assertThat(spec.criteriaOf("US-002")).extracting(GeneratedAcceptanceCriterion::id)
@@ -269,6 +270,39 @@ class BusinessAnalystAgentTest {
 		assertThatThrownBy(() -> agent.execute(context)).isInstanceOf(AgentOutputValidationException.class)
 			.satisfies(ex -> assertThat(((AgentOutputValidationException) ex).getViolations())
 				.contains("userStories[0].id US-001 is already the id of an existing requirement"));
+	}
+
+	@Test
+	void passesDocumentChunksSeparatelyAndKeepsReferencesToThem() {
+		var chunk = new ContextSource(new SourceReference(SourceType.DOCUMENT_CHUNK, "business-rules#9", null), null,
+				null, true, "Business rules › Loyalty programme (business-rules v2.3)", "Membership is free of charge.");
+		List<ContextSource> sources = new ArrayList<>(CONTEXT.sources());
+		sources.add(chunk);
+		var context = new RequirementContext(CONTEXT.request(), CONTEXT.project(), sources, CONTEXT.confirmedFacts(),
+				CONTEXT.knowledgeGaps(), CONTEXT.assumptions(), CONTEXT.clarificationQuestions(), CONTEXT.promptVersion());
+		var answer = validAnswer();
+		answer.businessRequirements().set(0, new Requirement("BR-001", "Loyalty membership is free.", "SOURCE_GROUNDED",
+				List.of(), List.of("business-rules#9"), List.of(), List.of()));
+		given(llmGateway.generateStructured(any(), eq(BusinessAnalystResponse.class))).willReturn(answer);
+
+		RequirementSpecification spec = agent.execute(context);
+
+		assertThat(spec.promptVersion()).isEqualTo("business-analyst/v2");
+		assertThat(spec.context().sources()).contains(chunk);
+		assertThat(spec.businessRequirements().getFirst().grounding()).satisfies(grounding -> {
+			assertThat(grounding.basis()).isEqualTo(RequirementBasis.SOURCE_GROUNDED);
+			assertThat(grounding.sources()).extracting(SourceReference::type, SourceReference::sourceId)
+				.containsExactly(tuple(SourceType.DOCUMENT_CHUNK, "business-rules#9"));
+		});
+		ArgumentCaptor<LlmPrompt> captor = ArgumentCaptor.forClass(LlmPrompt.class);
+		verify(llmGateway).generateStructured(captor.capture(), eq(BusinessAnalystResponse.class));
+		String data = captor.getValue().userMessage();
+		assertThat(data.substring(data.indexOf("\"existingRequirements\""), data.indexOf("\"documentSources\"")))
+			.contains("\"id\":\"US-LOY-01\"")
+			.doesNotContain("business-rules#9");
+		assertThat(data.substring(data.indexOf("\"documentSources\"")))
+			.startsWith("\"documentSources\": [{\"id\":\"business-rules#9\",\"type\":\"DOCUMENT_CHUNK\",\"status\":\"CONFIRMED\"");
+		assertThat(captor.getValue().systemInstruction()).contains("`documentSources` are sections of project documents");
 	}
 
 	private RequirementSpecification execute(BusinessAnalystResponse answer) {

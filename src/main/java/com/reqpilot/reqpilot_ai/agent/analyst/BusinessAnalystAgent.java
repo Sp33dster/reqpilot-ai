@@ -36,7 +36,7 @@ public class BusinessAnalystAgent implements Agent<RequirementContext, Requireme
 
 	public static final String NAME = "business-analyst";
 
-	static final String PROMPT_VERSION = "business-analyst/v1";
+	static final String PROMPT_VERSION = "business-analyst/v2";
 
 	private static final Logger log = LoggerFactory.getLogger(BusinessAnalystAgent.class);
 
@@ -95,7 +95,8 @@ public class BusinessAnalystAgent implements Agent<RequirementContext, Requireme
 		values.put("featureBrief", context.request().featureDescription());
 		values.put("project", PromptData.project(context.project()));
 		values.put("confirmedFacts", context.confirmedFacts().stream().map(PromptData::fact).toList());
-		values.put("existingRequirements", PromptData.sources(context.sources()));
+		values.put("existingRequirements", PromptData.requirementSources(context.sources()));
+		values.put("documentSources", PromptData.documentSources(context.sources()));
 		values.put("knowledgeGaps", context.knowledgeGaps().stream().map(PromptData::gap).toList());
 		values.put("assumptions", context.assumptions().stream().map(PromptData::assumption).toList());
 		values.put("clarificationQuestions",

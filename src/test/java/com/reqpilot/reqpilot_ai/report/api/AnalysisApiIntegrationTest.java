@@ -102,8 +102,8 @@ class AnalysisApiIntegrationTest {
 			.andExpect(jsonPath("$.request.projectId").value("ECOMMERCE"))
 			.andExpect(jsonPath("$.stages[*].stage", contains("CONTEXT_DISCOVERY", "BUSINESS_ANALYSIS",
 					"TECHNICAL_QA")))
-			.andExpect(jsonPath("$.stages[*].promptVersion", contains("context-discovery/v1",
-					"business-analyst/v1", "technical-qa/v1")))
+			.andExpect(jsonPath("$.stages[*].promptVersion", contains("context-discovery/v2",
+					"business-analyst/v2", "technical-qa/v2")))
 			// existing requirements come from PostgreSQL (demo dataset)
 			.andExpect(jsonPath("$.sourceContext.project.featureAreaName").exists())
 			.andExpect(jsonPath("$.sourceContext.existingRequirements[*].id", hasItem("US-LOY-03")))

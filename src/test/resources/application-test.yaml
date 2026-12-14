@@ -20,3 +20,9 @@ spring:
   docker:
     compose:
       enabled: false
+
+# No knowledge retrieval (no vector store, no embedding model): agents get requirements only.
+# Tests of the knowledge module enable it explicitly with a deterministic EmbeddingGateway.
+reqpilot:
+  knowledge:
+    enabled: false

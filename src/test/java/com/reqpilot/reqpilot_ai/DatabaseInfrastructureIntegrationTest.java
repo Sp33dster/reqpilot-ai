@@ -32,7 +32,7 @@ class DatabaseInfrastructureIntegrationTest {
 			.query(String.class)
 			.list();
 
-		assertThat(appliedVersions).containsExactly("1", "2", "3", "4", "5", "6");
+		assertThat(appliedVersions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
 	}
 
 	@Test
@@ -47,13 +47,14 @@ class DatabaseInfrastructureIntegrationTest {
 	}
 
 	@Test
-	void vectorStoreHasHnswCosineIndex() {
-		String indexDefinition = jdbcClient
-			.sql("SELECT indexdef FROM pg_indexes WHERE tablename = 'vector_store' AND indexname = 'spring_ai_vector_index'")
+	void vectorStoreHasNoApproximateIndex() {
+		// V8 dropped the HNSW index: the small knowledge base is searched exactly.
+		var vectorIndexes = jdbcClient
+			.sql("SELECT indexname FROM pg_indexes WHERE tablename = 'vector_store' AND (indexdef ILIKE '%USING hnsw%' OR indexdef ILIKE '%USING ivfflat%')")
 			.query(String.class)
-			.single();
+			.list();
 
-		assertThat(indexDefinition).contains("USING hnsw (embedding vector_cosine_ops)");
+		assertThat(vectorIndexes).isEmpty();
 	}
 
 	@Test

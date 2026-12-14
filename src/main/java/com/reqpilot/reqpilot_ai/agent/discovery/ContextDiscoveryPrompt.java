@@ -11,12 +11,12 @@ import com.reqpilot.reqpilot_ai.agent.PromptTemplate;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmPrompt;
 
 /**
- * Renders the prompt {@code prompts/context-discovery/v1}; escaping rules are those of
+ * Renders the prompt {@code prompts/context-discovery/v2}; escaping rules are those of
  * {@link PromptTemplate}.
  */
 final class ContextDiscoveryPrompt {
 
-	static final String VERSION = "context-discovery/v1";
+	static final String VERSION = "context-discovery/v2";
 
 	private final PromptTemplate template = PromptTemplate.load(VERSION);
 

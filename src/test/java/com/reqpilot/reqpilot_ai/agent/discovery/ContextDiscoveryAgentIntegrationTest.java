@@ -153,7 +153,7 @@ class ContextDiscoveryAgentIntegrationTest {
 		assertThat(context.request()).isEqualTo(DEMO_REQUEST);
 		assertThat(context.project().projectKey()).isEqualTo("ECOMMERCE");
 		assertThat(context.project().featureAreaCode()).isEqualTo("LOYALTY");
-		assertThat(context.promptVersion()).isEqualTo("context-discovery/v1");
+		assertThat(context.promptVersion()).isEqualTo("context-discovery/v2");
 		assertThat(context.confirmedFacts()).singleElement().satisfies(fact -> {
 			assertThat(fact.id()).isEqualTo("F-1");
 			assertThat(fact.sources()).containsExactly(new SourceReference(SourceType.USER_STORY, "US-LOY-01",

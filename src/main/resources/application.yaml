@@ -60,10 +60,14 @@ spring:
         # Fail at startup if the Flyway-managed table does not match this configuration.
         schema-validation: true
         # Must match the embedding model output size (text-embedding-3-small = 1536)
-        # and the vector(1536) column created in V2__create_vector_store.sql.
+        # and the vector(1536) column created in V2__create_vector_store.sql. The knowledge module
+        # rejects vectors of any other size; changing it needs a new migration.
         dimensions: 1536
-        # Distance used for similarity search; must match the index operator class in V2 (vector_cosine_ops).
+        # Cosine distance (<=>) for similarity search.
         distance-type: cosine-distance
+        # Exact nearest-neighbour search: V8 dropped the HNSW index. Only used by Spring AI's own
+        # schema initialisation, which is disabled; documents the intended state.
+        index-type: none
 
 logging:
   pattern:
@@ -72,6 +76,25 @@ logging:
     correlation: "[%X{analysisId:--}] "
 
 reqpilot:
+  # Knowledge base (RAG): Markdown documents chunked, embedded through DIAL and stored in pgvector.
+  # See docs/local-development.md, section "Knowledge base ingestion".
+  knowledge:
+    enabled: true
+    chunking:
+      # Upper bound per chunk and of the text repeated from the previous chunk (cl100k_base tokens).
+      # Changing either re-chunks and re-embeds every document on the next ingestion.
+      max-tokens: 400
+      overlap-tokens: 50
+    retrieval:
+      # Chunks given to the Context Discovery Agent per analysis.
+      top-k: 5
+      # Document types searched; empty = all (BUSINESS_RULES, PROCESS_GUIDELINE, TECHNICAL_GUIDELINE,
+      # QUALITY_STANDARD).
+      document-types: []
+    demo:
+      # Ingest src/main/resources/demo/knowledge at startup. Off by default: a standard startup
+      # never calls the embedding model. Unchanged documents are skipped on later runs.
+      ingest-on-startup: false
   dial:
     # Empty defaults make startup fail with a clear validation message when unset.
     base-url: ${DIAL_BASE_URL:}

@@ -44,6 +44,11 @@ public record ContextSource(SourceReference reference, @Nullable String parentId
 		return reference.sourceId();
 	}
 
+	/** True for a chunk of a knowledge document, false for an existing requirement. */
+	public boolean isDocumentChunk() {
+		return reference.type() == SourceReference.SourceType.DOCUMENT_CHUNK;
+	}
+
 	/** The stored texts a verbatim quote may be taken from: the title (if any) and the text. */
 	public List<String> quotableTexts() {
 		return title == null ? List.of(text) : List.of(title, text);

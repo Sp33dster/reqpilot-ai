@@ -71,8 +71,9 @@ class DialConfiguration {
 
 	@Bean
 	@ConditionalOnProperty(name = "spring.ai.model.embedding", havingValue = "openai", matchIfMissing = true)
-	EmbeddingGateway dialEmbeddingGateway(EmbeddingModel embeddingModel, DialProperties properties) {
-		return new DialEmbeddingGateway(embeddingModel, properties.embeddingBatchSize());
+	EmbeddingGateway dialEmbeddingGateway(EmbeddingModel embeddingModel, DialProperties properties,
+			@Value("${spring.ai.openai.embedding.model:}") String deployment) {
+		return new DialEmbeddingGateway(embeddingModel, properties.embeddingBatchSize(), deployment);
 	}
 
 }

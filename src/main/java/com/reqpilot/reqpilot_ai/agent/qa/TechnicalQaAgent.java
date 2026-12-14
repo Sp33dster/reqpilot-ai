@@ -41,7 +41,7 @@ public class TechnicalQaAgent implements Agent<RequirementSpecification, Technic
 
 	public static final String NAME = "technical-qa";
 
-	static final String PROMPT_VERSION = "technical-qa/v1";
+	static final String PROMPT_VERSION = "technical-qa/v2";
 
 	private static final Logger log = LoggerFactory.getLogger(TechnicalQaAgent.class);
 
@@ -101,7 +101,8 @@ public class TechnicalQaAgent implements Agent<RequirementSpecification, Technic
 		values.put("featureBrief", context.request().featureDescription());
 		values.put("project", PromptData.project(context.project()));
 		values.put("confirmedFacts", context.confirmedFacts().stream().map(PromptData::fact).toList());
-		values.put("existingRequirements", PromptData.sources(context.sources()));
+		values.put("existingRequirements", PromptData.requirementSources(context.sources()));
+		values.put("documentSources", PromptData.documentSources(context.sources()));
 		values.put("businessRequirements",
 				specification.businessRequirements().stream().map(TechnicalQaAgent::requirement).toList());
 		values.put("userStories", specification.userStories().stream().map(TechnicalQaAgent::story).toList());

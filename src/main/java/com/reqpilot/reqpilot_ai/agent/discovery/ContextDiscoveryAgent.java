@@ -29,7 +29,9 @@ import org.springframework.stereotype.Component;
  *
  * <ol>
  * <li>Java loads the requirements (read-only transaction, closed before the LLM call) and
- * selects the sources ({@link RequirementSources}), plus any {@link AdditionalContextProvider}.</li>
+ * selects the sources ({@link RequirementSources}), plus the sources of every
+ * {@link AdditionalContextProvider}, i.e. knowledge document chunks similar to the brief
+ * ({@link KnowledgeContextProvider}, RAG). Unknown projects fail before any remote call.</li>
  * <li>The LLM receives them as untrusted data and answers with {@link ContextDiscoveryResponse}.</li>
  * <li>Java validates the answer ({@link ContextDiscoveryOutputMapper}) and builds the
  * {@link RequirementContext}, which re-checks source integrity.</li>
@@ -93,10 +95,11 @@ public class ContextDiscoveryAgent implements Agent<AnalysisRequest, Requirement
 		};
 
 		log.info(
-				"{} done for project {} / {} in {} ms: {} sources ({} stories excluded), {} facts, {} gaps, "
-						+ "{} assumptions ({} demoted facts), {} questions, prompt {}",
+				"{} done for project {} / {} in {} ms: {} sources ({} document chunks, {} stories excluded), {} facts, "
+						+ "{} gaps, {} assumptions ({} demoted facts), {} questions, prompt {}",
 				NAME, request.projectKey(), request.featureAreaCode(), durationMs, sources.size(),
-				excludedStories, result.confirmedFacts().size(),
+				sources.stream().filter(ContextSource::isDocumentChunk).count(), excludedStories,
+				result.confirmedFacts().size(),
 				result.knowledgeGaps().size(), result.assumptions().size(), result.demotedFacts(),
 				result.clarificationQuestions().size(), ContextDiscoveryPrompt.VERSION);
 

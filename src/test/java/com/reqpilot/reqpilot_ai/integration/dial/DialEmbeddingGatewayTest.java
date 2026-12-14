@@ -19,7 +19,7 @@ class DialEmbeddingGatewayTest {
 
 	private final EmbeddingModel embeddingModel = mock(EmbeddingModel.class);
 
-	private final DialEmbeddingGateway gateway = new DialEmbeddingGateway(embeddingModel, 2);
+	private final DialEmbeddingGateway gateway = new DialEmbeddingGateway(embeddingModel, 2, "text-embedding-3-small-1");
 
 	@Test
 	void returnsOneVectorPerInputInOrder() {
@@ -28,6 +28,12 @@ class DialEmbeddingGatewayTest {
 		List<float[]> vectors = gateway.embedAll(List.of("a", "b"));
 
 		assertThat(vectors).containsExactly(new float[] { 1f }, new float[] { 2f });
+	}
+
+	@Test
+	void reportsTheDeploymentAsModelId() {
+		assertThat(gateway.modelId()).isEqualTo("text-embedding-3-small-1");
+		verifyNoInteractions(embeddingModel);
 	}
 
 	@Test
@@ -69,7 +75,7 @@ class DialEmbeddingGatewayTest {
 
 	@Test
 	void rejectsNonPositiveBatchSize() {
-		assertThatThrownBy(() -> new DialEmbeddingGateway(embeddingModel, 0))
+		assertThatThrownBy(() -> new DialEmbeddingGateway(embeddingModel, 0, "text-embedding-3-small-1"))
 			.isInstanceOf(IllegalArgumentException.class);
 	}
 
