@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaFixtures;
+import com.reqpilot.reqpilot_ai.agent.review.QualityReviewFixtures;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisResult;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisStage;
 import com.reqpilot.reqpilot_ai.analysis.StageExecution;
@@ -19,7 +20,7 @@ class EngineeringReportMarkdownTest {
 					Instant.parse("2026-12-08T10:00:00Z"), Instant.parse("2026-12-08T10:01:00Z"),
 					List.of(new StageExecution(AnalysisStage.CONTEXT_DISCOVERY, "context-discovery",
 							"context-discovery/v1", 1500)),
-					TechnicalQaFixtures.technicalSpecification()),
+					QualityReviewFixtures.review(TechnicalQaFixtures.technicalSpecification())),
 			ReportDetail.SUMMARY);
 
 	private final String markdown = EngineeringReportMarkdown.render(report);
@@ -44,6 +45,15 @@ class EngineeringReportMarkdownTest {
 		assertThat(markdown).contains("## Open items", "### Business questions", "**Q-2**", "### Technical questions", "**TQ-001**")
 			.contains("## Technical risks (assessments)", "## Sources", "| US-LOY-01 | CONFIRMED | **Join the loyalty programme**<br>")
 			.contains("sources shown)");
+	}
+
+	@Test
+	void listsTheQualityReviewAsAnAssessment() {
+		assertThat(markdown).contains("## Quality review (AI assessment)",
+				"| QI-001 | MAJOR | defect | AMBIGUITY | AC-002, source US-LOY-01 | ",
+				"| QI-002 | MAJOR | business decision | UNSUPPORTED_BUSINESS_RULE | BR-002, question RQ-001 | ",
+				"### Unresolved questions raised by the review", "**RQ-001** When can credited points be used?",
+				"- Quality review: 2 issues (0 critical, 2 major, 0 minor; 1 artifact defects, 1 need a business decision)");
 	}
 
 	@Test

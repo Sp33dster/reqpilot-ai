@@ -17,11 +17,14 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.reqpilot.reqpilot_ai.agent.Agent;
 import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
 import com.reqpilot.reqpilot_ai.agent.AnalysisRequest;
+import com.reqpilot.reqpilot_ai.agent.QualityReview;
 import com.reqpilot.reqpilot_ai.agent.RequirementContext;
 import com.reqpilot.reqpilot_ai.agent.RequirementSpecification;
 import com.reqpilot.reqpilot_ai.agent.TechnicalSpecification;
 import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaFixtures;
+import com.reqpilot.reqpilot_ai.agent.review.QualityReviewFixtures;
 import com.reqpilot.reqpilot_ai.requirement.RequirementNotFoundException;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -42,26 +45,33 @@ class AnalysisOrchestratorTest {
 
 	private final Agent<RequirementSpecification, TechnicalSpecification> technicalQa = mockAgent("technical-qa");
 
+	private final Agent<TechnicalSpecification, QualityReview> qualityReviewer = mockAgent("quality-reviewer");
+
 	private final AnalysisOrchestrator orchestrator = new AnalysisOrchestrator(contextDiscovery, businessAnalyst,
-			technicalQa);
+			technicalQa, qualityReviewer);
 
 	private final TechnicalSpecification technical = TechnicalQaFixtures.technicalSpecification();
+
+	private final QualityReview review = QualityReviewFixtures.review(technical);
 
 	@BeforeEach
 	void stubSuccessfulStages() {
 		given(contextDiscovery.execute(REQUEST)).willReturn(CONTEXT);
 		given(businessAnalyst.execute(CONTEXT)).willReturn(SPECIFICATION);
 		given(technicalQa.execute(SPECIFICATION)).willReturn(technical);
+		given(qualityReviewer.execute(technical)).willReturn(review);
 	}
 
 	@Test
-	void runsTheThreeStagesInOrderAndHandsOverEachTypedOutput() {
+	void runsTheFourStagesInOrderAndHandsOverEachTypedOutput() {
 		AnalysisResult result = orchestrator.analyse(REQUEST);
 
-		InOrder order = inOrder(contextDiscovery, businessAnalyst, technicalQa);
+		InOrder order = inOrder(contextDiscovery, businessAnalyst, technicalQa, qualityReviewer);
 		order.verify(contextDiscovery).execute(REQUEST);
 		order.verify(businessAnalyst).execute(CONTEXT);
 		order.verify(technicalQa).execute(SPECIFICATION);
+		order.verify(qualityReviewer).execute(technical);
+		assertThat(result.qualityReview().completed()).containsSame(review);
 		assertThat(result.technicalSpecification()).isSameAs(technical);
 		assertThat(result.requirementSpecification()).isSameAs(SPECIFICATION);
 		assertThat(result.requirementContext()).isSameAs(CONTEXT);
@@ -73,11 +83,11 @@ class AnalysisOrchestratorTest {
 
 		assertThat(result.stages()).extracting(StageExecution::stage)
 			.containsExactly(AnalysisStage.CONTEXT_DISCOVERY, AnalysisStage.BUSINESS_ANALYSIS,
-					AnalysisStage.TECHNICAL_QA);
+					AnalysisStage.TECHNICAL_QA, AnalysisStage.QUALITY_REVIEW);
 		assertThat(result.stages()).extracting(StageExecution::agent)
-			.containsExactly("context-discovery", "business-analyst", "technical-qa");
+			.containsExactly("context-discovery", "business-analyst", "technical-qa", "quality-reviewer");
 		assertThat(result.stages()).extracting(StageExecution::promptVersion)
-			.containsExactly("context-discovery/v1", "business-analyst/v1", "technical-qa/v1");
+			.containsExactly("context-discovery/v1", "business-analyst/v1", "technical-qa/v1", "quality-reviewer/v1");
 		assertThat(result.stages()).allSatisfy(stage -> assertThat(stage.durationMs()).isNotNegative());
 		assertThat(result.finishedAt()).isAfterOrEqualTo(result.startedAt());
 	}
@@ -97,6 +107,49 @@ class AnalysisOrchestratorTest {
 				assertThat(failed.getAnalysisId()).isNotNull();
 			});
 		verify(technicalQa, never()).execute(any());
+		verify(qualityReviewer, never()).execute(any());
+	}
+
+	@Test
+	void returnsTheAnalysisWithoutReviewWhenTheReviewIsRejected(CapturedOutput output) {
+		given(qualityReviewer.execute(any())).willThrow(new AgentOutputValidationException("quality-reviewer",
+				List.of("issues[0].affectedArtifactIds[0] is not a known id")));
+
+		AnalysisResult result = orchestrator.analyse(REQUEST);
+
+		assertThat(result.technicalSpecification()).isSameAs(technical);
+		assertThat(result.qualityReview()).isEqualTo(new ReviewOutcome.Unavailable(
+				"Quality Reviewer output rejected (1 violations)",
+				List.of("issues[0].affectedArtifactIds[0] is not a known id")));
+		assertThat(result.stages()).extracting(StageExecution::stage)
+			.containsExactly(AnalysisStage.CONTEXT_DISCOVERY, AnalysisStage.BUSINESS_ANALYSIS,
+					AnalysisStage.TECHNICAL_QA);
+		assertThat(output).contains("Stage QUALITY_REVIEW (quality-reviewer) failed after")
+			.contains("continuing without quality review");
+		// no correction loop: every agent ran exactly once
+		verify(contextDiscovery).execute(any());
+		verify(businessAnalyst).execute(any());
+		verify(technicalQa).execute(any());
+		verify(qualityReviewer).execute(any());
+	}
+
+	@Test
+	void returnsTheAnalysisWithoutReviewWhenTheReviewCallFails() {
+		given(qualityReviewer.execute(any())).willThrow(new LlmGatewayException("DIAL chat call failed: HTTP 503"));
+
+		AnalysisResult result = orchestrator.analyse(REQUEST);
+
+		assertThat(result.qualityReview()).isEqualTo(
+				new ReviewOutcome.Unavailable("Quality Reviewer call failed (LlmGatewayException)", List.of()));
+	}
+
+	@Test
+	void stillFailsOnAnUnexpectedReviewerError() {
+		given(qualityReviewer.execute(any())).willThrow(new IllegalStateException("bug"));
+
+		assertThatThrownBy(() -> orchestrator.analyse(REQUEST)).isInstanceOf(AnalysisFailedException.class)
+			.satisfies(ex -> assertThat(((AnalysisFailedException) ex).getFailedStage())
+				.isEqualTo(AnalysisStage.QUALITY_REVIEW));
 	}
 
 	@Test
@@ -119,6 +172,7 @@ class AnalysisOrchestratorTest {
 			.satisfies(ex -> assertThat(((AnalysisFailedException) ex).getCompletedStages()).isEmpty());
 		verify(businessAnalyst, never()).execute(any());
 		verify(technicalQa, never()).execute(any());
+		verify(qualityReviewer, never()).execute(any());
 	}
 
 	@Test

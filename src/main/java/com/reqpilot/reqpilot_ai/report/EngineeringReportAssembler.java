@@ -11,11 +11,14 @@ import com.reqpilot.reqpilot_ai.agent.ContextSource;
 import com.reqpilot.reqpilot_ai.agent.GeneratedAcceptanceCriterion;
 import com.reqpilot.reqpilot_ai.agent.GeneratedUserStory;
 import com.reqpilot.reqpilot_ai.agent.Grounding;
+import com.reqpilot.reqpilot_ai.agent.QualityIssue;
+import com.reqpilot.reqpilot_ai.agent.QualityReview;
 import com.reqpilot.reqpilot_ai.agent.RequirementContext;
 import com.reqpilot.reqpilot_ai.agent.RequirementSpecification;
 import com.reqpilot.reqpilot_ai.agent.TechnicalSpecification;
 import com.reqpilot.reqpilot_ai.agent.TestScenario;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisResult;
+import com.reqpilot.reqpilot_ai.analysis.ReviewOutcome;
 import com.reqpilot.reqpilot_ai.report.EngineeringReport.ReportStatus;
 import com.reqpilot.reqpilot_ai.shared.provenance.SourceReference;
 import org.jspecify.annotations.Nullable;
@@ -46,9 +49,10 @@ public class EngineeringReportAssembler {
 
 		return new EngineeringReport(result.analysisId(), ReportStatus.PRELIMINARY, EngineeringReport.PRELIMINARY_NOTE,
 				result.startedAt(), result.finishedAt(), request, stages,
-				sourceContext(context, detail == ReportDetail.FULL ? null : citedSourceIds(technical)),
+				sourceContext(context,
+						detail == ReportDetail.FULL ? null : citedSourceIds(technical, result.qualityReview())),
 				generated(specification, technical), testSpecification(technical), openItems(technical),
-				coverage(technical));
+				coverage(technical), review(result.qualityReview()));
 	}
 
 	/**
@@ -75,8 +79,8 @@ public class EngineeringReportAssembler {
 				context.confirmedFacts());
 	}
 
-	/** Every source id referenced by a fact, gap, assumption, question or generated item. */
-	private static Set<String> citedSourceIds(TechnicalSpecification technical) {
+	/** Every source id referenced by a fact, gap, assumption, question, generated item or quality issue. */
+	private static Set<String> citedSourceIds(TechnicalSpecification technical, ReviewOutcome review) {
 		RequirementSpecification specification = technical.specification();
 		RequirementContext context = specification.context();
 		Stream<SourceReference> references = Stream.of(
@@ -87,7 +91,11 @@ public class EngineeringReportAssembler {
 				specification.businessRequirements().stream().flatMap(item -> item.grounding().sources().stream()),
 				specification.userStories().stream().flatMap(item -> item.grounding().sources().stream()),
 				specification.acceptanceCriteria().stream().flatMap(item -> item.grounding().sources().stream()),
-				specification.scopeBoundaries().stream().flatMap(item -> item.grounding().sources().stream()))
+				specification.scopeBoundaries().stream().flatMap(item -> item.grounding().sources().stream()),
+				review.completed()
+					.stream()
+					.flatMap(completed -> completed.issues().stream())
+					.flatMap(issue -> issue.supportingSources().stream()))
 			.flatMap(Function.identity());
 		return references.map(SourceReference::sourceId).collect(Collectors.toSet());
 	}
@@ -179,6 +187,32 @@ public class EngineeringReportAssembler {
 			.filter(id -> !blocked.contains(id) && technical.scenariosFor(id).isEmpty())
 			.toList();
 		return new EngineeringReport.Coverage(criterionIds.size(), (int) covered, blocked.size(), uncovered);
+	}
+
+	private static EngineeringReport.Review review(ReviewOutcome outcome) {
+		return switch (outcome) {
+			case ReviewOutcome.Completed completed -> review(completed.review());
+			case ReviewOutcome.Unavailable unavailable -> new EngineeringReport.Review(
+					EngineeringReport.ReviewStatus.UNAVAILABLE, unavailable.reason(), unavailable.violations(), List.of(),
+					List.of(), new EngineeringReport.ReviewSummary(0, 0, 0, 0, 0, 0, List.of()));
+		};
+	}
+
+	private static EngineeringReport.Review review(QualityReview review) {
+		Set<String> affected = review.issues()
+			.stream()
+			.flatMap(issue -> issue.affectedArtifactIds().stream())
+			.collect(Collectors.toSet());
+		List<String> affectedInReportOrder = QualityReview.artifactIds(review.technicalSpecification())
+			.stream()
+			.filter(affected::contains)
+			.toList();
+		var summary = new EngineeringReport.ReviewSummary(review.issues().size(),
+				(int) review.count(QualityIssue.Severity.CRITICAL), (int) review.count(QualityIssue.Severity.MAJOR),
+				(int) review.count(QualityIssue.Severity.MINOR), (int) review.count(QualityIssue.Kind.ARTIFACT_DEFECT),
+				(int) review.count(QualityIssue.Kind.BUSINESS_CLARIFICATION), affectedInReportOrder);
+		return new EngineeringReport.Review(EngineeringReport.ReviewStatus.COMPLETED, null, List.of(), review.issues(),
+				review.unresolvedQuestions(), summary);
 	}
 
 }

@@ -9,6 +9,7 @@ import java.util.function.Function;
 import com.reqpilot.reqpilot_ai.agent.Agent;
 import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
 import com.reqpilot.reqpilot_ai.agent.AnalysisRequest;
+import com.reqpilot.reqpilot_ai.agent.QualityReview;
 import com.reqpilot.reqpilot_ai.agent.RequirementContext;
 import com.reqpilot.reqpilot_ai.agent.RequirementSpecification;
 import com.reqpilot.reqpilot_ai.agent.TechnicalSpecification;
@@ -27,6 +28,7 @@ import org.springframework.stereotype.Service;
  * AnalysisRequest ─► Context Discovery ─► RequirementContext
  *                 ─► Business Analyst  ─► RequirementSpecification
  *                 ─► Technical &amp; QA     ─► TechnicalSpecification
+ *                 ─► Quality Reviewer  ─► QualityReview
  * </pre>
  *
  * Each stage receives only the typed, validated output of the previous one (no conversation
@@ -34,8 +36,10 @@ import org.springframework.stereotype.Service;
  * put into the logging MDC as {@code analysisId} for the duration of the run.
  *
  * <p>Not transactional on purpose: the stages call remote LLMs, so no database transaction may be
- * open around them. Synchronous: no executor, no broker. Persistence of runs and steps and the
- * Quality Reviewer stage are not implemented yet (P0.9).
+ * open around them. Synchronous: no executor, no broker. The Quality Reviewer only reports: its
+ * findings never trigger a correction loop and never change earlier results, and its failure
+ * (rejected output, failed LLM call) does not fail the analysis. Persistence of runs
+ * and steps is not implemented yet (P0.9).
  */
 @Service
 public class AnalysisOrchestrator {
@@ -50,12 +54,16 @@ public class AnalysisOrchestrator {
 
 	private final Agent<RequirementSpecification, TechnicalSpecification> technicalQa;
 
+	private final Agent<TechnicalSpecification, QualityReview> qualityReviewer;
+
 	public AnalysisOrchestrator(Agent<AnalysisRequest, RequirementContext> contextDiscovery,
 			Agent<RequirementContext, RequirementSpecification> businessAnalyst,
-			Agent<RequirementSpecification, TechnicalSpecification> technicalQa) {
+			Agent<RequirementSpecification, TechnicalSpecification> technicalQa,
+			Agent<TechnicalSpecification, QualityReview> qualityReviewer) {
 		this.contextDiscovery = contextDiscovery;
 		this.businessAnalyst = businessAnalyst;
 		this.technicalQa = technicalQa;
+		this.qualityReviewer = qualityReviewer;
 	}
 
 	/**
@@ -72,9 +80,11 @@ public class AnalysisOrchestrator {
 					context, RequirementSpecification::promptVersion);
 			TechnicalSpecification technical = run.stage(AnalysisStage.TECHNICAL_QA, technicalQa, specification,
 					TechnicalSpecification::promptVersion);
+			ReviewOutcome review = run.advisoryReview(qualityReviewer, technical);
 			Instant finishedAt = Instant.now();
-			log.info("Analysis completed in {} ms", finishedAt.toEpochMilli() - run.startedAt.toEpochMilli());
-			return new AnalysisResult(run.id, run.startedAt, finishedAt, run.completed, technical);
+			log.info("Analysis completed in {} ms{}", finishedAt.toEpochMilli() - run.startedAt.toEpochMilli(),
+					review.completed().isPresent() ? "" : " without quality review");
+			return new AnalysisResult(run.id, run.startedAt, finishedAt, run.completed, technical, review);
 		}
 		finally {
 			MDC.remove(MDC_KEY);
@@ -107,6 +117,36 @@ public class AnalysisOrchestrator {
 			completed.add(new StageExecution(stage, agent.name(), promptVersion.apply(output), durationMs));
 			log.info("Stage {} ({}) completed in {} ms", stage, agent.name(), durationMs);
 			return output;
+		}
+
+		/**
+		 * The Quality Reviewer is advisory: when its output is rejected or its LLM call fails, the
+		 * results of the earlier stages are kept and returned without review. Unexpected exceptions
+		 * (programming errors) still fail the analysis.
+		 */
+		private ReviewOutcome advisoryReview(Agent<TechnicalSpecification, QualityReview> agent,
+				TechnicalSpecification technical) {
+			try {
+				return new ReviewOutcome.Completed(
+						stage(AnalysisStage.QUALITY_REVIEW, agent, technical, QualityReview::promptVersion));
+			}
+			catch (AnalysisFailedException ex) {
+				ReviewOutcome.Unavailable unavailable;
+				if (ex.getCause() instanceof AgentOutputValidationException invalid) {
+					unavailable = new ReviewOutcome.Unavailable(
+							"Quality Reviewer output rejected (" + invalid.getViolations().size() + " violations)",
+							invalid.getViolations());
+				}
+				else if (ex.getCause() instanceof LlmGatewayException gateway) {
+					unavailable = new ReviewOutcome.Unavailable(
+							"Quality Reviewer call failed (" + gateway.getClass().getSimpleName() + ")", List.of());
+				}
+				else {
+					throw ex;
+				}
+				log.warn("Stage {} is advisory: continuing without quality review", AnalysisStage.QUALITY_REVIEW);
+				return unavailable;
+			}
 		}
 
 		/**

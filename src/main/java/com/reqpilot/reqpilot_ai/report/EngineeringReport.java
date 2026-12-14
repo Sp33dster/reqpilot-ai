@@ -10,6 +10,8 @@ import com.reqpilot.reqpilot_ai.agent.ClarificationQuestion;
 import com.reqpilot.reqpilot_ai.agent.ConfirmedFact;
 import com.reqpilot.reqpilot_ai.agent.EdgeCase;
 import com.reqpilot.reqpilot_ai.agent.KnowledgeGap;
+import com.reqpilot.reqpilot_ai.agent.QualityIssue;
+import com.reqpilot.reqpilot_ai.agent.ReviewQuestion;
 import com.reqpilot.reqpilot_ai.agent.TechnicalQuestion;
 import com.reqpilot.reqpilot_ai.agent.TechnicalRisk;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisStage;
@@ -22,21 +24,25 @@ import org.jspecify.annotations.Nullable;
  * items ({@link OpenItems}) apart. All ids, texts and references are copied from the agent
  * outputs; {@link Coverage} and the criterion-to-scenario links are computed by Java.
  *
- * @param status always {@link ReportStatus#PRELIMINARY} until the Quality Reviewer and the
- * Quality Gate exist
+ * <p>{@link Review} holds the findings of the Quality Reviewer: an AI assessment of the generated
+ * content, shown for people. It does not set the status.
+ *
+ * @param status always {@link ReportStatus#PRELIMINARY} until the deterministic Quality Gate exists
+ * (P0.8); the Quality Reviewer alone never decides it
  */
 public record EngineeringReport(UUID analysisId, ReportStatus status, String statusNote, Instant startedAt,
 		Instant finishedAt, Request request, List<Stage> stages, SourceContext sourceContext,
 		GeneratedRequirements generatedRequirements, TestSpecification testSpecification, OpenItems openItems,
-		Coverage coverage) {
+		Coverage coverage, Review qualityReview) {
 
-	public static final String PRELIMINARY_NOTE = "Preliminary analysis produced by three of four agents "
-			+ "(Context Discovery, Business Analyst, Technical & QA). It has not been checked by the Quality Reviewer "
-			+ "or a Quality Gate and is not ready for review. Generated items are proposals, not confirmed requirements.";
+	public static final String PRELIMINARY_NOTE = "Preliminary analysis produced by the four agents "
+			+ "(Context Discovery, Business Analyst, Technical & QA, Quality Reviewer). The Quality Reviewer's "
+			+ "findings are an AI assessment listed for review; the deterministic Quality Gate has not checked the "
+			+ "result yet, so it is not ready for review. Generated items are proposals, not confirmed requirements.";
 
 	public enum ReportStatus {
 
-		/** Three-agent result, not reviewed. {@code READY_FOR_REVIEW} follows with the Quality Gate. */
+		/** Not checked by the Quality Gate. {@code READY_FOR_REVIEW} follows with the Quality Gate (P0.8). */
 		PRELIMINARY
 
 	}
@@ -138,6 +144,39 @@ public record EngineeringReport(UUID analysisId, ReportStatus status, String sta
 	 */
 	public record Coverage(int acceptanceCriteria, int coveredByScenarios, int blocked,
 			List<String> uncoveredCriterionIds) {
+	}
+
+	/**
+	 * Findings of the Quality Reviewer (agent 4), copied unchanged, with a summary computed by Java.
+	 * An assessment for the people reviewing the report: it never changes the generated items. The
+	 * review is advisory: if it failed, the report is complete without it.
+	 *
+	 * @param status {@code COMPLETED}, or {@code UNAVAILABLE} if the reviewer's output was rejected or
+	 * its call failed (no findings then)
+	 * @param unavailableReason why the review is missing; {@code null} if completed
+	 * @param violations contract violations of a rejected review (fields and ids only)
+	 * @param issues quality issues referring to generated items by their ids
+	 * @param unresolvedQuestions business questions raised by the reviewer ({@code RQ-nnn})
+	 */
+	public record Review(ReviewStatus status, @Nullable String unavailableReason, List<String> violations,
+			List<QualityIssue> issues, List<ReviewQuestion> unresolvedQuestions, ReviewSummary summary) {
+	}
+
+	public enum ReviewStatus {
+
+		COMPLETED, UNAVAILABLE
+
+	}
+
+	/**
+	 * Computed by Java from the issues.
+	 *
+	 * @param artifactDefects issues the analysts have to correct
+	 * @param businessClarifications issues waiting for a business decision
+	 * @param affectedArtifactIds every generated item named by an issue, in report order
+	 */
+	public record ReviewSummary(int issues, int critical, int major, int minor, int artifactDefects,
+			int businessClarifications, List<String> affectedArtifactIds) {
 	}
 
 }

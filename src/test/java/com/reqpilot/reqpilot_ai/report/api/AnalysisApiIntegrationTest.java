@@ -37,6 +37,7 @@ import com.reqpilot.reqpilot_ai.agent.discovery.ContextDiscoveryResponse.Gap;
 import com.reqpilot.reqpilot_ai.agent.discovery.ContextDiscoveryResponse.Question;
 import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaResponse;
 import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaResponse.Scenario;
+import com.reqpilot.reqpilot_ai.agent.review.QualityReviewResponse;
 import com.reqpilot.reqpilot_ai.requirement.demo.DemoDatasetLoader;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,7 +58,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * {@code POST /api/v1/analyses} end to end: real schema and demo dataset in PostgreSQL, the three
+ * {@code POST /api/v1/analyses} end to end: real schema and demo dataset in PostgreSQL, the four
  * real agents, mocked LLM answers. No external AI calls.
  */
 @Import(TestcontainersConfiguration.class)
@@ -91,6 +92,7 @@ class AnalysisApiIntegrationTest {
 		given(llmGateway.generateStructured(any(), eq(BusinessAnalystResponse.class)))
 			.willReturn(businessAnalystAnswer());
 		given(llmGateway.generateStructured(any(), eq(TechnicalQaResponse.class))).willReturn(technicalQaAnswer());
+		given(llmGateway.generateStructured(any(), eq(QualityReviewResponse.class))).willReturn(qualityReviewAnswer());
 
 		MvcResult result = mvc
 			.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
@@ -101,9 +103,17 @@ class AnalysisApiIntegrationTest {
 			.andExpect(jsonPath("$.statusNote", startsWith("Preliminary analysis")))
 			.andExpect(jsonPath("$.request.projectId").value("ECOMMERCE"))
 			.andExpect(jsonPath("$.stages[*].stage", contains("CONTEXT_DISCOVERY", "BUSINESS_ANALYSIS",
-					"TECHNICAL_QA")))
+					"TECHNICAL_QA", "QUALITY_REVIEW")))
 			.andExpect(jsonPath("$.stages[*].promptVersion", contains("context-discovery/v2",
-					"business-analyst/v2", "technical-qa/v2")))
+					"business-analyst/v2", "technical-qa/v2", "quality-reviewer/v1")))
+			// the review refers to the unchanged generated ids
+			.andExpect(jsonPath("$.qualityReview.status").value("COMPLETED"))
+			.andExpect(jsonPath("$.qualityReview.issues[0].id").value("QI-001"))
+			.andExpect(jsonPath("$.qualityReview.issues[0].affectedArtifactIds", contains("AC-001")))
+			.andExpect(jsonPath("$.qualityReview.issues[0].supportingSources[0].sourceId").value("US-LOY-01"))
+			.andExpect(jsonPath("$.qualityReview.issues[0].supportingSources[0].type").value("USER_STORY"))
+			.andExpect(jsonPath("$.qualityReview.summary.major").value(1))
+			.andExpect(jsonPath("$.generatedRequirements.acceptanceCriteria[*].id", contains("AC-001", "AC-002")))
 			// existing requirements come from PostgreSQL (demo dataset)
 			.andExpect(jsonPath("$.sourceContext.project.featureAreaName").exists())
 			.andExpect(jsonPath("$.sourceContext.existingRequirements[*].id", hasItem("US-LOY-03")))
@@ -180,12 +190,34 @@ class AnalysisApiIntegrationTest {
 		verifyNoInteractions(llmGateway);
 	}
 
+	@Test
+	void returnsTheReportWithoutReviewWhenTheReviewIsRejected() throws Exception {
+		stubSuccessfulAgents();
+		given(llmGateway.generateStructured(any(), eq(QualityReviewResponse.class)))
+			.willReturn(new QualityReviewResponse(List.of(new QualityReviewResponse.Issue("QI-001", "CONSISTENCY",
+					"MAJOR", "ARTIFACT_DEFECT", List.of("SCOPE-1"), List.of(), List.of(), "Conflict.", "Fix it.")),
+					List.of()));
+
+		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+			.content(AnalysisController.DEMO_REQUEST))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("PRELIMINARY"))
+			.andExpect(jsonPath("$.stages[*].stage", contains("CONTEXT_DISCOVERY", "BUSINESS_ANALYSIS",
+					"TECHNICAL_QA")))
+			.andExpect(jsonPath("$.qualityReview.status").value("UNAVAILABLE"))
+			.andExpect(jsonPath("$.qualityReview.violations",
+					contains("issues[0].affectedArtifactIds[0] is not a known id")))
+			.andExpect(jsonPath("$.generatedRequirements.acceptanceCriteria[*].id", contains("AC-001", "AC-002")))
+			.andExpect(jsonPath("$.testSpecification.testScenarios", hasSize(3)));
+	}
+
 	private void stubSuccessfulAgents() {
 		given(llmGateway.generateStructured(any(), eq(ContextDiscoveryResponse.class)))
 			.willReturn(contextDiscoveryAnswer());
 		given(llmGateway.generateStructured(any(), eq(BusinessAnalystResponse.class)))
 			.willReturn(businessAnalystAnswer());
 		given(llmGateway.generateStructured(any(), eq(TechnicalQaResponse.class))).willReturn(technicalQaAnswer());
+		given(llmGateway.generateStructured(any(), eq(QualityReviewResponse.class))).willReturn(qualityReviewAnswer());
 	}
 
 	@Test
@@ -301,6 +333,13 @@ class AnalysisApiIntegrationTest {
 								"a member with a paid order", "the payment is confirmed",
 								"points are credited; the amount is pending Q-1", List.of("Q-1"))),
 				List.of(), List.of(), List.of(), List.of());
+	}
+
+	private static QualityReviewResponse qualityReviewAnswer() {
+		return new QualityReviewResponse(List.of(new QualityReviewResponse.Issue("QI-001", "AMBIGUITY", "MAJOR",
+				"ARTIFACT_DEFECT", List.of("AC-001"), List.of("US-LOY-01"), List.of(),
+				"\"Asked to create an account\" does not say where the guest is sent.",
+				"Name the page or message the guest sees.")), List.of());
 	}
 
 }

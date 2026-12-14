@@ -1,8 +1,7 @@
 package com.reqpilot.reqpilot_ai.analysis;
 
 /**
- * Stages of the analysis workflow, in execution order. The Quality Reviewer (stage 4) is not
- * implemented yet: every analysis is preliminary until it is.
+ * Stages of the analysis workflow, in execution order.
  */
 public enum AnalysisStage {
 
@@ -13,6 +12,9 @@ public enum AnalysisStage {
 	BUSINESS_ANALYSIS,
 
 	/** Agent 3: test scenarios, blocked criteria, risks, edge cases, technical questions. */
-	TECHNICAL_QA
+	TECHNICAL_QA,
+
+	/** Agent 4: quality issues and unresolved questions about the generated specification. */
+	QUALITY_REVIEW
 
 }

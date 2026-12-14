@@ -17,6 +17,9 @@ import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaFixtures;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisResult;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisStage;
 import com.reqpilot.reqpilot_ai.analysis.StageExecution;
+import com.reqpilot.reqpilot_ai.agent.QualityIssue;
+import com.reqpilot.reqpilot_ai.agent.review.QualityReviewFixtures;
+import com.reqpilot.reqpilot_ai.analysis.ReviewOutcome;
 import com.reqpilot.reqpilot_ai.report.EngineeringReport.ReportStatus;
 import com.reqpilot.reqpilot_ai.shared.provenance.SourceReference;
 import com.reqpilot.reqpilot_ai.shared.provenance.SourceReference.SourceType;
@@ -32,15 +35,16 @@ class EngineeringReportAssemblerTest {
 			Instant.parse("2026-12-08T10:00:00Z"), Instant.parse("2026-12-08T10:01:00Z"),
 			List.of(new StageExecution(AnalysisStage.CONTEXT_DISCOVERY, "context-discovery", "context-discovery/v1", 10),
 					new StageExecution(AnalysisStage.BUSINESS_ANALYSIS, "business-analyst", "business-analyst/v1", 20),
-					new StageExecution(AnalysisStage.TECHNICAL_QA, "technical-qa", "technical-qa/v1", 30)),
-			technical), ReportDetail.SUMMARY);
+					new StageExecution(AnalysisStage.TECHNICAL_QA, "technical-qa", "technical-qa/v1", 30),
+					new StageExecution(AnalysisStage.QUALITY_REVIEW, "quality-reviewer", "quality-reviewer/v1", 40)),
+			QualityReviewFixtures.review(technical)), ReportDetail.SUMMARY);
 
 	@Test
 	void marksTheReportAsPreliminary() {
 		assertThat(report.status()).isEqualTo(ReportStatus.PRELIMINARY);
 		assertThat(report.statusNote()).contains("Preliminary", "not ready for review");
 		assertThat(report.analysisId()).isEqualTo(ANALYSIS_ID);
-		assertThat(report.stages()).extracting(EngineeringReport.Stage::durationMs).containsExactly(10L, 20L, 30L);
+		assertThat(report.stages()).extracting(EngineeringReport.Stage::durationMs).containsExactly(10L, 20L, 30L, 40L);
 		assertThat(report.request())
 			.isEqualTo(new EngineeringReport.Request("ECOMMERCE", "LOYALTY", CONTEXT.request().featureDescription()));
 	}
@@ -105,7 +109,8 @@ class EngineeringReportAssemblerTest {
 				technical.blockedCriteria(), technical.risks(), technical.edgeCases(), technical.technicalQuestions(),
 				technical.promptVersion());
 
-		var result = new AnalysisResult(ANALYSIS_ID, Instant.EPOCH, Instant.EPOCH, List.of(), withChunk);
+		var result = new AnalysisResult(ANALYSIS_ID, Instant.EPOCH, Instant.EPOCH, List.of(),
+				QualityReviewFixtures.noIssues(withChunk));
 		EngineeringReport.SourceContext full = new EngineeringReportAssembler().assemble(result, ReportDetail.FULL)
 			.sourceContext();
 		EngineeringReport.SourceContext summary = new EngineeringReportAssembler()
@@ -133,6 +138,57 @@ class EngineeringReportAssemblerTest {
 		assertThat(report.openItems().blockedCriteria()).isEqualTo(technical.blockedCriteria());
 		assertThat(report.testSpecification().technicalRisks()).isEqualTo(technical.risks());
 		assertThat(report.testSpecification().edgeCases()).isEqualTo(technical.edgeCases());
+	}
+
+	@Test
+	void copiesTheQualityReviewAndSummarisesItWithoutChangingTheStatus() {
+		var review = report.qualityReview();
+
+		assertThat(review.status()).isEqualTo(EngineeringReport.ReviewStatus.COMPLETED);
+		assertThat(review.unavailableReason()).isNull();
+		assertThat(review.issues()).extracting(QualityIssue::id).containsExactly("QI-001", "QI-002");
+		assertThat(review.unresolvedQuestions()).extracting("id").containsExactly("RQ-001");
+		assertThat(review.summary()).isEqualTo(new EngineeringReport.ReviewSummary(2, 0, 2, 0, 1, 1,
+				List.of("BR-002", "AC-002")));
+		// the reviewer's findings never change the generated items or the status
+		assertThat(report.generatedRequirements().acceptanceCriteria()).extracting(EngineeringReport.AcceptanceCriterion::id)
+			.containsExactly("AC-001", "AC-002", "AC-003");
+		assertThat(report.status()).isEqualTo(ReportStatus.PRELIMINARY);
+		// a source cited only by an issue is listed in the summary, so the reference resolves
+		assertThat(report.sourceContext().existingRequirements()).extracting(EngineeringReport.ExistingRequirement::id)
+			.contains("US-LOY-01");
+	}
+
+	@Test
+	void keepsTheGeneratedContentWhenTheReviewIsUnavailable() {
+		var result = new AnalysisResult(ANALYSIS_ID, Instant.EPOCH, Instant.EPOCH, List.of(), technical,
+				new ReviewOutcome.Unavailable("Quality Reviewer output rejected (1 violations)",
+						List.of("issues[0].affectedArtifactIds[0] is not a known id")));
+
+		EngineeringReport unreviewed = new EngineeringReportAssembler().assemble(result, ReportDetail.SUMMARY);
+
+		assertThat(unreviewed.qualityReview()).satisfies(review -> {
+			assertThat(review.status()).isEqualTo(EngineeringReport.ReviewStatus.UNAVAILABLE);
+			assertThat(review.unavailableReason()).isEqualTo("Quality Reviewer output rejected (1 violations)");
+			assertThat(review.violations()).containsExactly("issues[0].affectedArtifactIds[0] is not a known id");
+			assertThat(review.issues()).isEmpty();
+			assertThat(review.summary().issues()).isZero();
+		});
+		assertThat(unreviewed.generatedRequirements()).isEqualTo(report.generatedRequirements());
+		assertThat(unreviewed.testSpecification()).isEqualTo(report.testSpecification());
+		assertThat(EngineeringReportMarkdown.render(unreviewed))
+			.contains("The quality review is unavailable: Quality Reviewer output rejected (1 violations)",
+					"- issues[0].affectedArtifactIds[0] is not a known id", "- Quality review: unavailable");
+	}
+
+	@Test
+	void rejectsAReviewOfAnotherSpecification() {
+		var otherReview = QualityReviewFixtures.noIssues(TechnicalQaFixtures.technicalSpecification());
+
+		org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+			.isThrownBy(() -> new AnalysisResult(ANALYSIS_ID, Instant.EPOCH, Instant.EPOCH, List.of(), technical,
+					new ReviewOutcome.Completed(otherReview)))
+			.withMessage("the quality review belongs to another technical specification");
 	}
 
 }

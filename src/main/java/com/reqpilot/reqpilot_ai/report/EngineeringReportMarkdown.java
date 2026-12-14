@@ -1,5 +1,6 @@
 package com.reqpilot.reqpilot_ai.report;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -11,6 +12,8 @@ import com.reqpilot.reqpilot_ai.agent.ClarificationQuestion;
 import com.reqpilot.reqpilot_ai.agent.ConfirmedFact;
 import com.reqpilot.reqpilot_ai.agent.EdgeCase;
 import com.reqpilot.reqpilot_ai.agent.KnowledgeGap;
+import com.reqpilot.reqpilot_ai.agent.QualityIssue;
+import com.reqpilot.reqpilot_ai.agent.ReviewQuestion;
 import com.reqpilot.reqpilot_ai.agent.TechnicalQuestion;
 import com.reqpilot.reqpilot_ai.agent.TechnicalRisk;
 import com.reqpilot.reqpilot_ai.report.EngineeringReport.AcceptanceCriterion;
@@ -38,6 +41,7 @@ public final class EngineeringReportMarkdown {
 		var md = new StringBuilder();
 		header(md, report);
 		summary(md, report);
+		qualityReview(md, report);
 		requirements(md, report);
 		scope(md, report);
 		testScenarios(md, report);
@@ -90,7 +94,51 @@ public final class EngineeringReportMarkdown {
 		md.append("- Open: ").append(open.clarificationQuestions().size()).append(" business questions, ")
 			.append(open.technicalQuestions().size()).append(" technical questions, ")
 			.append(open.assumptions().size()).append(" assumptions, ")
-			.append(open.knowledgeGaps().size()).append(" knowledge gaps\n\n");
+			.append(open.knowledgeGaps().size()).append(" knowledge gaps\n");
+		if (report.qualityReview().status() == EngineeringReport.ReviewStatus.UNAVAILABLE) {
+			md.append("- Quality review: unavailable\n\n");
+			return;
+		}
+		var review = report.qualityReview().summary();
+		md.append("- Quality review: ").append(review.issues()).append(" issues (").append(review.critical())
+			.append(" critical, ").append(review.major()).append(" major, ").append(review.minor()).append(" minor; ")
+			.append(review.artifactDefects()).append(" artifact defects, ").append(review.businessClarifications())
+			.append(" need a business decision)\n\n");
+	}
+
+	private static void qualityReview(StringBuilder md, EngineeringReport report) {
+		var review = report.qualityReview();
+		md.append("## Quality review (AI assessment)\n\n");
+		if (review.status() == EngineeringReport.ReviewStatus.UNAVAILABLE) {
+			md.append("The quality review is unavailable: ").append(text(review.unavailableReason()))
+				.append(". The generated content in this report was not reviewed.\n\n");
+			review.violations().forEach(violation -> md.append("- ").append(text(violation)).append('\n'));
+			if (!review.violations().isEmpty()) {
+				md.append('\n');
+			}
+			return;
+		}
+		if (review.issues().isEmpty()) {
+			md.append("The Quality Reviewer reported no issues.\n\n");
+		}
+		else {
+			md.append("| ID | Severity | Kind | Dimension | Refers to | Issue | Recommended action |\n")
+				.append("|---|---|---|---|---|---|---|\n");
+			for (QualityIssue issue : review.issues()) {
+				List<String> refs = new ArrayList<>(issue.affectedArtifactIds());
+				issue.supportingSources().forEach(source -> refs.add("source " + source.sourceId()));
+				issue.questionIds().forEach(question -> refs.add("question " + question));
+				md.append("| ").append(issue.id()).append(" | ").append(issue.severity()).append(" | ")
+					.append(issue.kind() == QualityIssue.Kind.ARTIFACT_DEFECT ? "defect" : "business decision")
+					.append(" | ").append(issue.dimension()).append(" | ").append(ids(refs)).append(" | ")
+					.append(cell(issue.explanation())).append(" | ").append(cell(issue.recommendedAction()))
+					.append(" |\n");
+			}
+			md.append('\n');
+		}
+		list(md, "Unresolved questions raised by the review", review.unresolvedQuestions(),
+				(ReviewQuestion question) -> "**" + question.id() + "** " + text(question.question()) + " _"
+						+ text(question.rationale()) + "_" + idList(question.relatedArtifactIds()));
 	}
 
 	private static void requirements(StringBuilder md, EngineeringReport report) {

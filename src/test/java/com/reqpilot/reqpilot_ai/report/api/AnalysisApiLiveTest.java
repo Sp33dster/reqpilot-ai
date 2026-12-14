@@ -1,5 +1,7 @@
 package com.reqpilot.reqpilot_ai.report.api;
 
+import static org.hamcrest.Matchers.anyOf;
+import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -21,7 +23,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 /**
- * The demo request through {@code POST /api/v1/analyses} with three real DIAL calls. Disabled
+ * The demo request through {@code POST /api/v1/analyses} with four real DIAL calls. Disabled
  * unless {@code DIAL_LIVE_TESTS=true}; needs {@code DIAL_BASE_URL}, {@code DIAL_API_KEY} and
  * Docker. Asserts the structure only and logs the response size, never content.
  */
@@ -49,13 +51,17 @@ class AnalysisApiLiveTest {
 				.content(AnalysisController.DEMO_REQUEST))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("PRELIMINARY"))
-			.andExpect(jsonPath("$.stages.length()").value(3))
+			// the review is advisory: three stages if it failed, four if it completed
+			.andExpect(jsonPath("$.qualityReview.status").exists())
+			.andExpect(jsonPath("$.stages.length()").value(anyOf(is(3), is(4))))
 			.andExpect(jsonPath("$.generatedRequirements.acceptanceCriteria").isNotEmpty())
 			.andExpect(jsonPath("$.coverage.uncoveredCriterionIds").isEmpty())
 			.andReturn();
 
-		log.info("Live analysis {}: report of {} characters", result.getResponse().getHeader("X-Analysis-Id"),
-				result.getResponse().getContentAsString().length());
+		String body = result.getResponse().getContentAsString();
+		log.info("Live analysis {}: report of {} characters, quality review {}",
+				result.getResponse().getHeader("X-Analysis-Id"), body.length(),
+				body.contains("\"status\":\"UNAVAILABLE\"") ? "unavailable" : "completed");
 	}
 
 }

@@ -63,12 +63,14 @@ class AnalysisController {
 
 	@PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE,
 			produces = { MediaType.APPLICATION_JSON_VALUE, EngineeringReportMarkdown.MEDIA_TYPE })
-	@Operation(summary = "Analyse a feature brief (preliminary, three agents)",
+	@Operation(summary = "Analyse a feature brief (preliminary, four agents)",
 			description = """
-					Runs Context Discovery, Business Analyst and Technical & QA in sequence against the \
-					project's existing requirements in PostgreSQL. Synchronous; each agent makes one LLM call, \
-					so a request can take minutes. The report is always PRELIMINARY: the Quality Reviewer \
-					is not implemented yet. The analysis id is returned in the body and the X-Analysis-Id header.
+					Runs Context Discovery, Business Analyst, Technical & QA and Quality Reviewer in sequence \
+					against the project's existing requirements in PostgreSQL and knowledge documents. \
+					Synchronous; each agent makes one LLM call, so a request can take minutes. The Quality \
+					Reviewer's findings are listed in qualityReview; they do not change the generated items. \
+					The report is always PRELIMINARY until the deterministic Quality Gate exists. The analysis \
+					id is returned in the body and the X-Analysis-Id header.
 
 					Accept: application/json (default) returns the report as JSON, Accept: text/markdown as a \
 					readable document. With detail=summary (default) the source context lists only the sources \

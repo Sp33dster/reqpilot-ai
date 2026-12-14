@@ -6,15 +6,11 @@ import java.util.Map;
 
 import com.reqpilot.reqpilot_ai.agent.Agent;
 import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
-import com.reqpilot.reqpilot_ai.agent.BusinessRequirement;
 import com.reqpilot.reqpilot_ai.agent.GeneratedAcceptanceCriterion;
-import com.reqpilot.reqpilot_ai.agent.GeneratedUserStory;
-import com.reqpilot.reqpilot_ai.agent.Grounding;
 import com.reqpilot.reqpilot_ai.agent.PromptData;
 import com.reqpilot.reqpilot_ai.agent.PromptTemplate;
 import com.reqpilot.reqpilot_ai.agent.RequirementContext;
 import com.reqpilot.reqpilot_ai.agent.RequirementSpecification;
-import com.reqpilot.reqpilot_ai.agent.ScopeBoundary;
 import com.reqpilot.reqpilot_ai.agent.TechnicalSpecification;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmPrompt;
@@ -104,11 +100,11 @@ public class TechnicalQaAgent implements Agent<RequirementSpecification, Technic
 		values.put("existingRequirements", PromptData.requirementSources(context.sources()));
 		values.put("documentSources", PromptData.documentSources(context.sources()));
 		values.put("businessRequirements",
-				specification.businessRequirements().stream().map(TechnicalQaAgent::requirement).toList());
-		values.put("userStories", specification.userStories().stream().map(TechnicalQaAgent::story).toList());
+				specification.businessRequirements().stream().map(PromptData::businessRequirement).toList());
+		values.put("userStories", specification.userStories().stream().map(PromptData::userStory).toList());
 		values.put("acceptanceCriteria",
-				specification.acceptanceCriteria().stream().map(TechnicalQaAgent::criterion).toList());
-		values.put("scopeBoundaries", specification.scopeBoundaries().stream().map(TechnicalQaAgent::scope).toList());
+				specification.acceptanceCriteria().stream().map(PromptData::acceptanceCriterion).toList());
+		values.put("scopeBoundaries", specification.scopeBoundaries().stream().map(PromptData::scopeBoundary).toList());
 		values.put("assumptions", specification.assumptions().stream().map(PromptData::assumption).toList());
 		values.put("clarificationQuestions",
 				specification.clarificationQuestions().stream().map(PromptData::question).toList());
@@ -120,35 +116,6 @@ public class TechnicalQaAgent implements Agent<RequirementSpecification, Technic
 					specification.openQuestionsOf(id)))
 			.toList());
 		return template.render(values);
-	}
-
-	private static Map<String, Object> requirement(BusinessRequirement requirement) {
-		return withGrounding(PromptData.ordered("id", requirement.id(), "statement", requirement.statement()),
-				requirement.grounding());
-	}
-
-	private static Map<String, Object> story(GeneratedUserStory story) {
-		return withGrounding(PromptData.ordered("id", story.id(), "businessRequirementId", story.businessRequirementId(), "text",
-				story.text()), story.grounding());
-	}
-
-	private static Map<String, Object> criterion(GeneratedAcceptanceCriterion criterion) {
-		return withGrounding(PromptData.ordered("id", criterion.id(), "userStoryId", criterion.userStoryId(), "given",
-				criterion.given(), "when", criterion.when(), "then", criterion.then()), criterion.grounding());
-	}
-
-	private static Map<String, Object> scope(ScopeBoundary scope) {
-		return withGrounding(PromptData.ordered("kind", scope.kind().name(), "description", scope.description()),
-				scope.grounding());
-	}
-
-	private static Map<String, Object> withGrounding(Map<String, Object> json, Grounding grounding) {
-		json.put("basis", grounding.basis().name());
-		json.put("factIds", grounding.factIds());
-		json.put("sourceIds", PromptData.sourceIds(grounding.sources()));
-		json.put("assumptionIds", grounding.assumptionIds());
-		json.put("questionIds", grounding.questionIds());
-		return json;
 	}
 
 }

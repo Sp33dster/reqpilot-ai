@@ -97,7 +97,7 @@
       <div class="actions">
         <button id="run" type="submit">Analyse</button>
         <button id="download" type="button" class="secondary hidden">Download JSON</button>
-        <span class="muted">Three agents run in sequence against the project's requirements in PostgreSQL. This takes a few minutes.</span>
+        <span class="muted">Four agents run in sequence against the project's requirements in PostgreSQL. This takes a few minutes.</span>
       </div>
     </form>
     <div id="progress" class="progress">
@@ -106,6 +106,7 @@
         <span class="stage">1 · Context Discovery: facts, gaps from existing requirements</span>
         <span class="stage">2 · Business Analyst: requirements, stories, criteria</span>
         <span class="stage">3 · Technical &amp; QA: test scenarios, risks</span>
+        <span class="stage">4 · Quality Reviewer: issues, unresolved questions</span>
       </div>
     </div>
   </section>
@@ -217,6 +218,7 @@ function renderReport(report) {
   renderOverview(report);
   const tabs = [
     ['Requirements', report.generatedRequirements.acceptanceCriteria.length + ' criteria', () => requirementsPanel(report)],
+    ['Quality review', report.qualityReview.status === 'COMPLETED' ? report.qualityReview.summary.issues + ' issues' : 'unavailable', () => reviewPanel(report)],
     ['Open questions', report.openItems.clarificationQuestions.length + report.openItems.technicalQuestions.length, () => openItemsPanel(report)],
     ['Test scenarios', report.testSpecification.testScenarios.length, () => scenariosPanel(report)],
     ['Risks & edge cases', report.testSpecification.technicalRisks.length + report.testSpecification.edgeCases.length, () => risksPanel(report)],
@@ -266,7 +268,11 @@ function renderOverview(report) {
       kpi(c.blocked, 'criteria blocked until the business decides'),
       kpi(o.clarificationQuestions.length, 'questions for the business'),
       kpi(t.testScenarios.length, 'test scenarios (' + pending + ' pending a decision)'),
-      kpi(t.technicalRisks.length, 'technical risks (' + highRisks + ' high)')),
+      kpi(t.technicalRisks.length, 'technical risks (' + highRisks + ' high)'),
+      report.qualityReview.status === 'COMPLETED'
+        ? kpi(report.qualityReview.summary.issues, 'review issues (' + report.qualityReview.summary.critical + ' critical, '
+          + report.qualityReview.summary.major + ' major)')
+        : kpi('–', 'quality review unavailable')),
     el('div', { class: 'meta' },
       el('span', {}, 'Analysis ' + report.analysisId),
       el('span', {}, report.stages.map(s => s.stage.replace('_', ' ').toLowerCase() + ' ' + seconds(s.durationMs)).join(' · ')
@@ -376,6 +382,30 @@ function risksPanel(report) {
       el('div', {}, el('span', { class: 'id' }, e.id), e.description),
       el('div', { class: 'refs' }, refs(e.relatedCriterionIds),
         e.scenarioIds.length ? chip('tested by ' + ids(e.scenarioIds), 'ok') : chip('no scenario', 'plain'))])
+  ];
+}
+
+function reviewPanel(report) {
+  const r = report.qualityReview;
+  const severity = { CRITICAL: 'bad', MAJOR: 'warn', MINOR: 'plain' };
+  if (r.status !== 'COMPLETED') {
+    return el('div', { class: 'banner' }, el('b', {}, 'Quality review unavailable: '), r.unavailableReason,
+      '. The generated content was not reviewed.',
+      r.violations.length ? el('ul', {}, r.violations.map(v => el('li', {}, v))) : null);
+  }
+  return [
+    el('p', { class: 'muted' }, 'AI assessment by the Quality Reviewer. It does not change the generated items and does not set the report status.'),
+    itemList(r.issues, i => [
+      el('div', {}, chip(i.severity, severity[i.severity] || 'plain'),
+        chip(i.kind === 'ARTIFACT_DEFECT' ? 'defect' : 'business decision', i.kind === 'ARTIFACT_DEFECT' ? 'bad' : 'info'),
+        chip(i.dimension.replaceAll('_', ' ').toLowerCase(), 'plain'), el('span', { class: 'id' }, i.id), i.explanation),
+      el('div', { class: 'why' }, 'Recommended: ' + i.recommendedAction),
+      el('div', { class: 'refs' }, refs(i.affectedArtifactIds), refs(i.supportingSources), refs(i.questionIds))]),
+    el('h3', {}, 'Unresolved questions raised by the review'),
+    itemList(r.unresolvedQuestions, q => [
+      el('div', {}, el('span', { class: 'id' }, q.id), q.question),
+      el('div', { class: 'why' }, q.rationale),
+      el('div', { class: 'refs' }, refs(q.relatedArtifactIds))])
   ];
 }
 

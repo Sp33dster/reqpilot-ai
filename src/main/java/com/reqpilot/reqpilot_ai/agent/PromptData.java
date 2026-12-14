@@ -98,6 +98,39 @@ public final class PromptData {
 				"relatedSourceIds", sourceIds(question.relatedSources()));
 	}
 
+	/** A generated business requirement with its grounding. */
+	public static Map<String, Object> businessRequirement(BusinessRequirement requirement) {
+		return withGrounding(ordered("id", requirement.id(), "statement", requirement.statement()),
+				requirement.grounding());
+	}
+
+	/** A generated user story with its grounding. */
+	public static Map<String, Object> userStory(GeneratedUserStory story) {
+		return withGrounding(ordered("id", story.id(), "businessRequirementId", story.businessRequirementId(), "text",
+				story.text()), story.grounding());
+	}
+
+	/** A generated acceptance criterion with its grounding. */
+	public static Map<String, Object> acceptanceCriterion(GeneratedAcceptanceCriterion criterion) {
+		return withGrounding(ordered("id", criterion.id(), "userStoryId", criterion.userStoryId(), "given",
+				criterion.given(), "when", criterion.when(), "then", criterion.then()), criterion.grounding());
+	}
+
+	/** A generated scope boundary with its grounding. */
+	public static Map<String, Object> scopeBoundary(ScopeBoundary scope) {
+		return withGrounding(ordered("kind", scope.kind().name(), "description", scope.description()),
+				scope.grounding());
+	}
+
+	private static Map<String, Object> withGrounding(Map<String, Object> json, Grounding grounding) {
+		json.put("basis", grounding.basis().name());
+		json.put("factIds", grounding.factIds());
+		json.put("sourceIds", sourceIds(grounding.sources()));
+		json.put("assumptionIds", grounding.assumptionIds());
+		json.put("questionIds", grounding.questionIds());
+		return json;
+	}
+
 	private static void putIfPresent(Map<String, Object> json, String key, Object value) {
 		if (value != null) {
 			json.put(key, value);
