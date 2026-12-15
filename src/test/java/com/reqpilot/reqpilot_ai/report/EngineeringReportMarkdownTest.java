@@ -26,8 +26,12 @@ class EngineeringReportMarkdownTest {
 	private final String markdown = EngineeringReportMarkdown.render(report);
 
 	@Test
-	void startsWithStatusAndTheWarningThatNothingIsReviewed() {
-		assertThat(markdown).startsWith("# Engineering report (PRELIMINARY)\n\n> Preliminary analysis")
+	void startsWithTheStatusDecidedByTheQualityGateAndRendersGateAndTraceability() {
+		assertThat(markdown).startsWith("# Engineering report (REVISION_REQUIRED)\n\n> The report has correctable")
+			.contains("## Quality gate", "| ARTIFACT_QUALITY | REVIEW_ARTIFACT_DEFECT | Quality Reviewer | AC-002 |",
+					"| Q-2 | BUSINESS | **yes** | AC-003 | – |", "## Traceability",
+					"- Testable criteria covered: 2 of 2 (100.0 %)", "- Blocked by open decisions: 1 of 3 (33.3 %)",
+					"| BR-002 | US-002 | AC-003 | BLOCKED | TC-003 (pending TC-003) | Q-2 |")
 			.contains("| Project | ECOMMERCE", "CONTEXT_DISCOVERY 1.5 s (context-discovery/v1)");
 	}
 

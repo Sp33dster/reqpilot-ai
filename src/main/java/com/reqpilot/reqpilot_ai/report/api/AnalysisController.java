@@ -63,19 +63,22 @@ class AnalysisController {
 
 	@PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE,
 			produces = { MediaType.APPLICATION_JSON_VALUE, EngineeringReportMarkdown.MEDIA_TYPE })
-	@Operation(summary = "Analyse a feature brief (preliminary, four agents)",
+	@Operation(summary = "Analyse a feature brief (four agents, quality gate)",
 			description = """
 					Runs Context Discovery, Business Analyst, Technical & QA and Quality Reviewer in sequence \
 					against the project's existing requirements in PostgreSQL and knowledge documents. \
 					Synchronous; each agent makes one LLM call, so a request can take minutes. The Quality \
 					Reviewer's findings are listed in qualityReview; they do not change the generated items. \
-					The report is always PRELIMINARY until the deterministic Quality Gate exists. The analysis \
-					id is returned in the body and the X-Analysis-Id header.
+					Java then runs the quality gate (deterministic checks plus review findings) and decides the \
+					status: REVISION_REQUIRED, NEEDS_CLARIFICATION or READY_FOR_REVIEW. Every status requires \
+					human review. A failed execution (AI call, rejected output, structurally invalid report) \
+					answers with problem details and executionStatus FAILED. The analysis id is returned in \
+					the body and the X-Analysis-Id header.
 
 					Accept: application/json (default) returns the report as JSON, Accept: text/markdown as a \
 					readable document. With detail=summary (default) the source context lists only the sources \
 					the analysis cites; detail=full lists every source given to the agents.""")
-	@ApiResponse(responseCode = "200", description = "Preliminary engineering report",
+	@ApiResponse(responseCode = "200", description = "Engineering report with status decided by the quality gate",
 			content = { @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
 					schema = @Schema(implementation = EngineeringReport.class)),
 					@Content(mediaType = EngineeringReportMarkdown.MEDIA_TYPE, schema = @Schema(type = "string")) })
@@ -85,7 +88,7 @@ class AnalysisController {
 	@ApiResponse(responseCode = "404", description = "Unknown project or feature area",
 			content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
 					schema = @Schema(implementation = ProblemDetail.class)))
-	@ApiResponse(responseCode = "502", description = "The AI service failed or its output was rejected",
+	@ApiResponse(responseCode = "502", description = "The AI service failed, its output was rejected or the report is structurally invalid",
 			content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
 					schema = @Schema(implementation = ProblemDetail.class)))
 	ResponseEntity<?> analyse(@io.swagger.v3.oas.annotations.parameters.RequestBody(

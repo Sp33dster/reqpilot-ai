@@ -83,7 +83,7 @@ class AnalysisApiIntegrationTest {
 	}
 
 	@Test
-	void returnsAPreliminaryReportWithRequirementsAndLinkedTestScenarios() throws Exception {
+	void returnsAReportWithTheStatusDecidedByTheQualityGate() throws Exception {
 		AtomicBoolean transactionDuringLlmCall = new AtomicBoolean();
 		given(llmGateway.generateStructured(any(), eq(ContextDiscoveryResponse.class))).willAnswer(invocation -> {
 			transactionDuringLlmCall.compareAndSet(false, TransactionSynchronizationManager.isActualTransactionActive());
@@ -99,8 +99,15 @@ class AnalysisApiIntegrationTest {
 				.content(AnalysisController.DEMO_REQUEST))
 			.andExpect(status().isOk())
 			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-			.andExpect(jsonPath("$.status").value("PRELIMINARY"))
-			.andExpect(jsonPath("$.statusNote", startsWith("Preliminary analysis")))
+			// QI-001 is a MAJOR artifact defect: revision required; blocked AC-002 is listed as well
+			.andExpect(jsonPath("$.executionStatus").value("COMPLETED"))
+			.andExpect(jsonPath("$.status").value("REVISION_REQUIRED"))
+			.andExpect(jsonPath("$.statusNote", startsWith("The report has correctable")))
+			.andExpect(jsonPath("$.qualityGate.issues[*].code", hasItem("BLOCKED_CRITERION")))
+			.andExpect(jsonPath("$.qualityGate.issues[*].code", hasItem("REVIEW_ARTIFACT_DEFECT")))
+			.andExpect(jsonPath("$.qualityGate.unresolvedQuestions[*].id", hasItem("Q-1")))
+			.andExpect(jsonPath("$.traceability.metrics.acceptanceCriteria").value(2))
+			.andExpect(jsonPath("$.traceability.rows[*].acceptanceCriterionId", contains("AC-001", "AC-002")))
 			.andExpect(jsonPath("$.request.projectId").value("ECOMMERCE"))
 			.andExpect(jsonPath("$.stages[*].stage", contains("CONTEXT_DISCOVERY", "BUSINESS_ANALYSIS",
 					"TECHNICAL_QA", "QUALITY_REVIEW")))
@@ -171,7 +178,7 @@ class AnalysisApiIntegrationTest {
 			.getResponse()
 			.getContentAsString(StandardCharsets.UTF_8);
 
-		assertThat(markdown).startsWith("# Engineering report (PRELIMINARY)")
+		assertThat(markdown).startsWith("# Engineering report (REVISION_REQUIRED)")
 			.contains("## Requirements (generated)", "| AC-002 |", "**blocked by Q-1**", "## Open items",
 					"**Q-1** How many points");
 	}
@@ -201,7 +208,10 @@ class AnalysisApiIntegrationTest {
 		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
 			.content(AnalysisController.DEMO_REQUEST))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("PRELIMINARY"))
+			// no semantic review: no artifact defect, but not ready for review either
+			.andExpect(jsonPath("$.status").value("NEEDS_CLARIFICATION"))
+			.andExpect(jsonPath("$.qualityGate.issues[*].category", hasItem("REVIEW_MISSING")))
+			.andExpect(jsonPath("$.qualityGate.issues[*].code", hasItem("REVIEW_UNAVAILABLE")))
 			.andExpect(jsonPath("$.stages[*].stage", contains("CONTEXT_DISCOVERY", "BUSINESS_ANALYSIS",
 					"TECHNICAL_QA")))
 			.andExpect(jsonPath("$.qualityReview.status").value("UNAVAILABLE"))
@@ -247,6 +257,7 @@ class AnalysisApiIntegrationTest {
 			.content("{\"projectId\": \"UNKNOWN\", \"featureArea\": \"LOYALTY\", \"featureBrief\": \"Points.\"}"))
 			.andExpect(status().isNotFound())
 			.andExpect(header().exists(AnalysisController.ANALYSIS_ID_HEADER))
+			.andExpect(jsonPath("$.executionStatus").value("FAILED"))
 			.andExpect(jsonPath("$.failedStage").value("CONTEXT_DISCOVERY"))
 			.andExpect(jsonPath("$.completedStages", hasSize(0)));
 		verifyNoInteractions(llmGateway);
@@ -267,6 +278,7 @@ class AnalysisApiIntegrationTest {
 			.content(AnalysisController.DEMO_REQUEST))
 			.andExpect(status().isBadGateway())
 			.andExpect(jsonPath("$.title").value("AI output rejected"))
+			.andExpect(jsonPath("$.executionStatus").value("FAILED"))
 			.andExpect(jsonPath("$.failedStage").value("BUSINESS_ANALYSIS"))
 			.andExpect(jsonPath("$.completedStages[*].stage", contains("CONTEXT_DISCOVERY")))
 			.andExpect(jsonPath("$.violations", hasItem("businessRequirements is missing")))

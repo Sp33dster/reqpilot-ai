@@ -15,6 +15,11 @@ import com.reqpilot.reqpilot_ai.agent.ReviewQuestion;
 import com.reqpilot.reqpilot_ai.agent.TechnicalQuestion;
 import com.reqpilot.reqpilot_ai.agent.TechnicalRisk;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisStage;
+import com.reqpilot.reqpilot_ai.analysis.ExecutionStatus;
+import com.reqpilot.reqpilot_ai.report.quality.ReportStatusResolver;
+import com.reqpilot.reqpilot_ai.report.quality.RequirementsTraceabilityMatrix;
+import com.reqpilot.reqpilot_ai.report.quality.UnresolvedQuestion;
+import com.reqpilot.reqpilot_ai.report.quality.ValidationIssue;
 import com.reqpilot.reqpilot_ai.shared.provenance.SourceReference;
 import org.jspecify.annotations.Nullable;
 
@@ -24,27 +29,64 @@ import org.jspecify.annotations.Nullable;
  * items ({@link OpenItems}) apart. All ids, texts and references are copied from the agent
  * outputs; {@link Coverage} and the criterion-to-scenario links are computed by Java.
  *
- * <p>{@link Review} holds the findings of the Quality Reviewer: an AI assessment of the generated
- * content, shown for people. It does not set the status.
+ * <p>{@link Review} holds the findings of the Quality Reviewer, an AI assessment. {@link QualityGate}
+ * holds the deterministic checks combined with the review findings and every open question;
+ * {@link RequirementsTraceabilityMatrix} traces criteria to requirements, scenarios and evidence.
+ * Both are computed by Java, and Java decides the status from them ({@link ReportStatusResolver}).
  *
- * @param status always {@link ReportStatus#PRELIMINARY} until the deterministic Quality Gate exists
- * (P0.8); the Quality Reviewer alone never decides it
+ * @param executionStatus always {@code COMPLETED}: a failed execution produces no report
+ * @param status decided by the quality gate; every status still requires human review and approval
  */
-public record EngineeringReport(UUID analysisId, ReportStatus status, String statusNote, Instant startedAt,
-		Instant finishedAt, Request request, List<Stage> stages, SourceContext sourceContext,
-		GeneratedRequirements generatedRequirements, TestSpecification testSpecification, OpenItems openItems,
-		Coverage coverage, Review qualityReview) {
+public record EngineeringReport(UUID analysisId, ExecutionStatus executionStatus, ReportStatus status,
+		String statusNote, Instant startedAt, Instant finishedAt, Request request, List<Stage> stages,
+		SourceContext sourceContext, GeneratedRequirements generatedRequirements, TestSpecification testSpecification,
+		OpenItems openItems, Coverage coverage, Review qualityReview, QualityGate qualityGate,
+		RequirementsTraceabilityMatrix traceability) {
 
-	public static final String PRELIMINARY_NOTE = "Preliminary analysis produced by the four agents "
-			+ "(Context Discovery, Business Analyst, Technical & QA, Quality Reviewer). The Quality Reviewer's "
-			+ "findings are an AI assessment listed for review; the deterministic Quality Gate has not checked the "
-			+ "result yet, so it is not ready for review. Generated items are proposals, not confirmed requirements.";
-
+	/**
+	 * Quality of a completed report. {@code FAILED} is not a report status: it is an
+	 * {@link ExecutionStatus}.
+	 */
 	public enum ReportStatus {
 
-		/** Not checked by the Quality Gate. {@code READY_FOR_REVIEW} follows with the Quality Gate (P0.8). */
-		PRELIMINARY
+		/**
+		 * Passed the deterministic checks, no blocking review finding and no unresolved blocking
+		 * business decision. Human review and approval are still required.
+		 */
+		READY_FOR_REVIEW("Passed the quality gate: no correctable defect and no blocking business decision was found. "
+				+ "This is not an approval: human review and approval are required."),
 
+		/** The analysis completed, but a business decision or missing requirement must be clarified. */
+		NEEDS_CLARIFICATION("Business decisions are open (see qualityGate.unresolvedQuestions) or the quality review "
+				+ "is missing (see qualityGate.issues; run the analysis again): blocked acceptance criteria stay "
+				+ "undecided until the business answers. Human review is required."),
+
+		/** Correctable artifact-quality problems: relationships, coverage, unsupported facts, review defects. */
+		REVISION_REQUIRED("The report has correctable quality problems (see qualityGate.issues); open business "
+				+ "decisions are listed as well. Human review is required.");
+
+		private final String note;
+
+		ReportStatus(String note) {
+			this.note = note;
+		}
+
+		public String note() {
+			return note;
+		}
+
+	}
+
+	/**
+	 * Result of the quality gate.
+	 *
+	 * @param issues every finding, deterministic and semantic, also those of lower precedence than
+	 * the one deciding the status
+	 * @param unresolvedQuestions every open business, technical and review question; blocking or not
+	 * @param note what the checks prove and what they do not
+	 */
+	public record QualityGate(List<ValidationIssue> issues, List<UnresolvedQuestion> unresolvedQuestions,
+			String note) {
 	}
 
 	public record Request(String projectId, String featureArea, String featureBrief) {

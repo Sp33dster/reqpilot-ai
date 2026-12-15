@@ -40,9 +40,14 @@ class EngineeringReportAssemblerTest {
 			QualityReviewFixtures.review(technical)), ReportDetail.SUMMARY);
 
 	@Test
-	void marksTheReportAsPreliminary() {
-		assertThat(report.status()).isEqualTo(ReportStatus.PRELIMINARY);
-		assertThat(report.statusNote()).contains("Preliminary", "not ready for review");
+	void letsTheQualityGateDecideTheStatus() {
+		// QI-001 is a MAJOR artifact defect; Q-2 blocks AC-003: revision takes precedence, both are listed
+		assertThat(report.executionStatus()).isEqualTo(com.reqpilot.reqpilot_ai.analysis.ExecutionStatus.COMPLETED);
+		assertThat(report.status()).isEqualTo(ReportStatus.REVISION_REQUIRED);
+		assertThat(report.statusNote()).isEqualTo(ReportStatus.REVISION_REQUIRED.note()).contains("Human review");
+		assertThat(report.qualityGate().issues()).extracting(issue -> issue.code().name())
+			.containsExactly("BLOCKED_CRITERION", "REVIEW_ARTIFACT_DEFECT", "REVIEW_BUSINESS_CLARIFICATION");
+		assertThat(report.traceability().rows()).hasSize(3);
 		assertThat(report.analysisId()).isEqualTo(ANALYSIS_ID);
 		assertThat(report.stages()).extracting(EngineeringReport.Stage::durationMs).containsExactly(10L, 20L, 30L, 40L);
 		assertThat(report.request())
@@ -150,10 +155,10 @@ class EngineeringReportAssemblerTest {
 		assertThat(review.unresolvedQuestions()).extracting("id").containsExactly("RQ-001");
 		assertThat(review.summary()).isEqualTo(new EngineeringReport.ReviewSummary(2, 0, 2, 0, 1, 1,
 				List.of("BR-002", "AC-002")));
-		// the reviewer's findings never change the generated items or the status
+		// the reviewer's findings never change the generated items; Java decides the status from them
 		assertThat(report.generatedRequirements().acceptanceCriteria()).extracting(EngineeringReport.AcceptanceCriterion::id)
 			.containsExactly("AC-001", "AC-002", "AC-003");
-		assertThat(report.status()).isEqualTo(ReportStatus.PRELIMINARY);
+		assertThat(report.status()).isEqualTo(ReportStatus.REVISION_REQUIRED);
 		// a source cited only by an issue is listed in the summary, so the reference resolves
 		assertThat(report.sourceContext().existingRequirements()).extracting(EngineeringReport.ExistingRequirement::id)
 			.contains("US-LOY-01");

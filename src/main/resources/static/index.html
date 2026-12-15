@@ -38,6 +38,7 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   .banner { border-left: 4px solid var(--warn); background: var(--warn-soft); padding: 10px 14px; border-radius: 6px; font-size: 14px; }
   .banner.error { border-color: var(--bad); background: var(--bad-soft); }
+  .banner.ok { border-color: var(--ok); background: var(--ok-soft); }
   .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 16px; }
   .kpi { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
   .kpi b { display: block; font-size: 24px; line-height: 1.2; }
@@ -218,6 +219,8 @@ function renderReport(report) {
   renderOverview(report);
   const tabs = [
     ['Requirements', report.generatedRequirements.acceptanceCriteria.length + ' criteria', () => requirementsPanel(report)],
+    ['Quality gate', report.qualityGate.issues.length + ' issues', () => gatePanel(report)],
+    ['Traceability', report.traceability.metrics.acceptanceCriteria + ' criteria', () => traceabilityPanel(report)],
     ['Quality review', report.qualityReview.status === 'COMPLETED' ? report.qualityReview.summary.issues + ' issues' : 'unavailable', () => reviewPanel(report)],
     ['Open questions', report.openItems.clarificationQuestions.length + report.openItems.technicalQuestions.length, () => openItemsPanel(report)],
     ['Test scenarios', report.testSpecification.testScenarios.length, () => scenariosPanel(report)],
@@ -256,7 +259,8 @@ function renderOverview(report) {
   const kpi = (value, label, extra) => el('div', { class: 'kpi' }, el('b', {}, value), el('span', {}, label), extra || null);
   document.getElementById('overview').replaceChildren(
     el('h2', {}, p.projectName + ' · ' + p.featureAreaName),
-    el('div', { class: 'banner' }, el('b', {}, report.status + ': '), report.statusNote),
+    el('div', { class: 'banner' + ({ READY_FOR_REVIEW: ' ok', REVISION_REQUIRED: ' error' }[report.status] || '') },
+      el('b', {}, report.status.replaceAll('_', ' ') + ': '), report.statusNote),
     el('div', { class: 'kpis' },
       kpi(g.businessRequirements.length + ' / ' + g.userStories.length + ' / ' + c.acceptanceCriteria,
         'business requirements / stories / criteria'),
@@ -382,6 +386,51 @@ function risksPanel(report) {
       el('div', {}, el('span', { class: 'id' }, e.id), e.description),
       el('div', { class: 'refs' }, refs(e.relatedCriterionIds),
         e.scenarioIds.length ? chip('tested by ' + ids(e.scenarioIds), 'ok') : chip('no scenario', 'plain'))])
+  ];
+}
+
+function ratio(r) {
+  return r.count + ' of ' + r.total + ' (' + (r.percent === null ? 'n/a' : r.percent + ' %') + ')';
+}
+
+function gatePanel(report) {
+  const g = report.qualityGate;
+  const category = { STRUCTURE: 'bad', ARTIFACT_QUALITY: 'bad', BUSINESS_DECISION: 'warn', REVIEW_MISSING: 'warn', ADVISORY: 'plain' };
+  return [
+    el('p', { class: 'muted' }, g.note),
+    itemList(g.issues, i => [
+      el('div', {}, chip(String(i.category || i.code).replaceAll('_', ' ').toLowerCase(), category[i.category] || 'plain'),
+        chip(i.origin === 'DETERMINISTIC' ? 'Java check' : 'Quality Reviewer', 'info'), i.message),
+      el('div', { class: 'refs' }, refs(i.artifactIds))]),
+    el('h3', {}, 'Unresolved questions'),
+    itemList(g.unresolvedQuestions, q => [
+      el('div', {}, el('span', { class: 'id' }, q.id), chip(q.kind.toLowerCase(), 'plain'),
+        q.blocking ? chip('blocking', 'warn') : chip('not blocking', 'plain')),
+      el('div', { class: 'refs' }, q.blockedCriterionIds.length ? chip('blocks ' + ids(q.blockedCriterionIds), 'warn') : null,
+        refs(q.reviewIssueIds))])
+  ];
+}
+
+function traceabilityPanel(report) {
+  const t = report.traceability, m = t.metrics;
+  const state = { COVERED: 'ok', BLOCKED: 'warn', UNCOVERED: 'bad' };
+  return [
+    el('div', { class: 'kpis' },
+      el('div', { class: 'kpi' }, el('b', {}, m.acceptanceCriteria), el('span', {}, 'acceptance criteria')),
+      el('div', { class: 'kpi' }, el('b', {}, ratio(m.linkedToTestScenarios)), el('span', {}, 'linked to test scenarios')),
+      el('div', { class: 'kpi' }, el('b', {}, ratio(m.blockedByOpenDecisions)), el('span', {}, 'blocked by open decisions')),
+      el('div', { class: 'kpi' }, el('b', {}, ratio(m.testableCoverage)), el('span', {}, 'testable criteria covered')),
+      el('div', { class: 'kpi' }, el('b', {}, ratio(m.confirmedFactsWithSourceReferences)), el('span', {}, 'confirmed facts with source references'))),
+    el('table', {},
+      el('thead', {}, el('tr', {}, ['Requirement', 'Story', 'Criterion', 'State', 'Scenarios', 'Blocking', 'Evidence', 'Review'].map(h => el('th', {}, h)))),
+      el('tbody', {}, t.rows.map(r => el('tr', {},
+        el('td', {}, r.businessRequirementId || '–'), el('td', {}, r.userStoryId || '–'),
+        el('td', {}, el('span', { class: 'id' }, r.acceptanceCriterionId)),
+        el('td', {}, chip(r.state.toLowerCase(), state[r.state] || 'plain')),
+        el('td', {}, refs(r.testScenarioIds), r.pendingTestScenarioIds.length ? chip('pending ' + ids(r.pendingTestScenarioIds), 'warn') : null),
+        el('td', {}, refs(r.blockingQuestionIds)),
+        el('td', {}, refs(r.factIds), refs(r.sourceIds)),
+        el('td', {}, refs(r.reviewIssueIds))))))
   ];
 }
 

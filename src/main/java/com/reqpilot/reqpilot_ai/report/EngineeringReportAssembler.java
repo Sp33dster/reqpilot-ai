@@ -18,22 +18,29 @@ import com.reqpilot.reqpilot_ai.agent.RequirementSpecification;
 import com.reqpilot.reqpilot_ai.agent.TechnicalSpecification;
 import com.reqpilot.reqpilot_ai.agent.TestScenario;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisResult;
+import com.reqpilot.reqpilot_ai.analysis.ExecutionStatus;
 import com.reqpilot.reqpilot_ai.analysis.ReviewOutcome;
 import com.reqpilot.reqpilot_ai.report.EngineeringReport.ReportStatus;
+import com.reqpilot.reqpilot_ai.report.quality.ReportContent;
+import com.reqpilot.reqpilot_ai.report.quality.ReportQualityGate;
 import com.reqpilot.reqpilot_ai.shared.provenance.SourceReference;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.stereotype.Component;
 
 /**
- * Builds the {@link EngineeringReport} of a completed analysis. Pure mapping: it copies ids,
- * texts, source references and open questions from the agent outputs and computes links and
- * coverage. It never calls an LLM and never adds business content of its own. With
+ * Builds the {@link EngineeringReport} of a completed analysis. It copies ids, texts, source
+ * references and open questions from the agent outputs, computes links and coverage, and runs the
+ * {@link ReportQualityGate} on the complete source context (so the status never depends on the
+ * requested detail), which decides the status. It never calls an LLM and never adds business content of its own. With
  * {@link ReportDetail#SUMMARY} only the cited sources are listed; ids in the report always resolve.
  */
 @Component
 public class EngineeringReportAssembler {
 
+	/**
+	 * @throws ReportValidationFailedException if the report is structurally unusable
+	 */
 	public EngineeringReport assemble(AnalysisResult result, ReportDetail detail) {
 		TechnicalSpecification technical = result.technicalSpecification();
 		RequirementSpecification specification = result.requirementSpecification();
@@ -47,12 +54,24 @@ public class EngineeringReportAssembler {
 		var request = new EngineeringReport.Request(context.request().projectKey(),
 				context.request().featureAreaCode(), context.request().featureDescription());
 
-		return new EngineeringReport(result.analysisId(), ReportStatus.PRELIMINARY, EngineeringReport.PRELIMINARY_NOTE,
+		EngineeringReport.SourceContext allSources = sourceContext(context, null);
+		EngineeringReport.GeneratedRequirements generated = generated(specification, technical);
+		EngineeringReport.TestSpecification tests = testSpecification(technical);
+		EngineeringReport.OpenItems openItems = openItems(technical);
+		EngineeringReport.Review review = review(result.qualityReview());
+		ReportQualityGate.Result gate = ReportQualityGate
+			.evaluate(new ReportContent(allSources, generated, tests, openItems, review));
+		if (gate.resolution().executionStatus() == ExecutionStatus.FAILED) {
+			throw new ReportValidationFailedException(result.analysisId(), gate.issues());
+		}
+		ReportStatus status = gate.resolution().reportStatus();
+		return new EngineeringReport(result.analysisId(), ExecutionStatus.COMPLETED, status, status.note(),
 				result.startedAt(), result.finishedAt(), request, stages,
-				sourceContext(context,
-						detail == ReportDetail.FULL ? null : citedSourceIds(technical, result.qualityReview())),
-				generated(specification, technical), testSpecification(technical), openItems(technical),
-				coverage(technical), review(result.qualityReview()));
+				detail == ReportDetail.FULL ? allSources
+						: sourceContext(context, citedSourceIds(technical, result.qualityReview())),
+				generated, tests, openItems, coverage(technical), review,
+				new EngineeringReport.QualityGate(gate.issues(), gate.unresolvedQuestions(), ReportQualityGate.NOTE),
+				gate.traceability());
 	}
 
 	/**

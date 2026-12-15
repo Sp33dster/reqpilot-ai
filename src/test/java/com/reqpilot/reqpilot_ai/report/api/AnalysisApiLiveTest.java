@@ -50,7 +50,10 @@ class AnalysisApiLiveTest {
 			.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
 				.content(AnalysisController.DEMO_REQUEST))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("PRELIMINARY"))
+			.andExpect(jsonPath("$.executionStatus").value("COMPLETED"))
+			.andExpect(jsonPath("$.status").value(anyOf(is("READY_FOR_REVIEW"), is("NEEDS_CLARIFICATION"),
+					is("REVISION_REQUIRED"))))
+			.andExpect(jsonPath("$.traceability.metrics.acceptanceCriteria").isNumber())
 			// the review is advisory: three stages if it failed, four if it completed
 			.andExpect(jsonPath("$.qualityReview.status").exists())
 			.andExpect(jsonPath("$.stages.length()").value(anyOf(is(3), is(4))))

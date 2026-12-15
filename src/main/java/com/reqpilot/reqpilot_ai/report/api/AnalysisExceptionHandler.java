@@ -5,6 +5,9 @@ import java.util.Map;
 
 import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisFailedException;
+import com.reqpilot.reqpilot_ai.analysis.ExecutionStatus;
+import com.reqpilot.reqpilot_ai.report.ReportValidationFailedException;
+import com.reqpilot.reqpilot_ai.report.quality.ValidationIssue;
 import com.reqpilot.reqpilot_ai.requirement.RequirementNotFoundException;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
 import org.jspecify.annotations.Nullable;
@@ -29,10 +32,12 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
  * <li>400: invalid body (Bean Validation, with the failing fields; domain preconditions) or
  * unreadable JSON;</li>
  * <li>404: unknown project or feature area;</li>
- * <li>502: the LLM call failed or the model output was rejected by validation;</li>
+ * <li>502: the LLM call failed, the model output was rejected by validation, or the assembled
+ * report failed the structural checks of the quality gate;</li>
  * <li>500: anything else, without details.</li>
  * </ul>
- * Failed analyses carry {@code analysisId}, {@code failedStage} and {@code completedStages}.
+ * Failed analyses carry {@code executionStatus = FAILED}, {@code analysisId} and, for a failed
+ * stage, {@code failedStage} and {@code completedStages}.
  * Responses never contain prompts, model output, provider bodies or rejected input values.
  */
 @RestControllerAdvice(assignableTypes = AnalysisController.class)
@@ -84,11 +89,26 @@ class AnalysisExceptionHandler extends ResponseEntityExceptionHandler {
 				yield problem(HttpStatus.INTERNAL_SERVER_ERROR, "Analysis failed", "The analysis failed unexpectedly.");
 			}
 		};
+		problem.setProperty("executionStatus", ExecutionStatus.FAILED);
 		problem.setProperty("analysisId", ex.getAnalysisId());
 		problem.setProperty("failedStage", ex.getFailedStage());
 		problem.setProperty("completedStages", ex.getCompletedStages());
 		log.warn("Analysis {} answered HTTP {} ({}): stage {} failed after {} completed stages", ex.getAnalysisId(),
 				problem.getStatus(), problem.getTitle(), ex.getFailedStage(), ex.getCompletedStages().size());
+		return ResponseEntity.status(problem.getStatus())
+			.header(AnalysisController.ANALYSIS_ID_HEADER, ex.getAnalysisId().toString())
+			.body(problem);
+	}
+
+	@ExceptionHandler(ReportValidationFailedException.class)
+	ResponseEntity<ProblemDetail> handleInvalidReport(ReportValidationFailedException ex) {
+		ProblemDetail problem = problem(HttpStatus.BAD_GATEWAY, "Report failed validation",
+				"The agents completed, but the assembled report is structurally invalid.");
+		problem.setProperty("executionStatus", ExecutionStatus.FAILED);
+		problem.setProperty("analysisId", ex.getAnalysisId());
+		problem.setProperty("violations", ex.getIssues().stream().map(ValidationIssue::message).toList());
+		log.warn("Analysis {} answered HTTP 502 (Report failed validation): {} issues: {}", ex.getAnalysisId(),
+				ex.getIssues().size(), ex.getIssues().stream().map(ValidationIssue::message).toList());
 		return ResponseEntity.status(problem.getStatus())
 			.header(AnalysisController.ANALYSIS_ID_HEADER, ex.getAnalysisId().toString())
 			.body(problem);
