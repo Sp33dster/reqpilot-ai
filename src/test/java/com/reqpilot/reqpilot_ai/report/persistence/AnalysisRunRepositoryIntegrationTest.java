@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
@@ -138,6 +139,74 @@ class AnalysisRunRepositoryIntegrationTest {
 				UPDATE analysis_runs SET execution_status = 'FAILED', report_status = 'READY_FOR_REVIEW',
 				       started_at = now(), completed_at = now(), duration_ms = 0, failure_type = 'UNEXPECTED_ERROR'
 				WHERE id = :id""").param("id", id).update()).isInstanceOf(DataIntegrityViolationException.class);
+	}
+
+	@Test
+	void neverStoresASecondReportForTheSameRun() {
+		UUID id = UUID.randomUUID();
+		EngineeringReport report = report(id);
+		runs.insertPending(id, REQUEST, T0);
+		runs.markRunning(id, T0);
+		runs.markCompleted(id, report, STAGES, T0.plusSeconds(1), 1_000);
+
+		// a repeated completion (double submit, retried call) is rejected by the status guard
+		assertThatThrownBy(() -> runs.markCompleted(id, report, List.of(), T0.plusSeconds(9), 9_000))
+			.isInstanceOf(IllegalStateException.class);
+		assertThat(runs.markFailed(id, List.of(), AnalysisFailure.interrupted(), T0.plusSeconds(9), 9_000)).isFalse();
+
+		assertThat(jdbc.sql("SELECT count(*) FROM analysis_reports WHERE analysis_id = :id")
+			.param("id", id)
+			.query(Long.class)
+			.single()).isEqualTo(1);
+		assertThat(runs.findRun(id).orElseThrow().durationMs()).isEqualTo(1_000L);
+		assertThat(runs.findReport(id)).contains(report);
+	}
+
+	@Test
+	void marksRunsLeftUnfinishedByAStoppedApplicationAsInterrupted() {
+		UUID pending = UUID.randomUUID();
+		UUID running = UUID.randomUUID();
+		UUID completed = UUID.randomUUID();
+		runs.insertPending(pending, REQUEST, T0);
+		runs.insertPending(running, REQUEST, T0);
+		runs.markRunning(running, T0.plusSeconds(1));
+		runs.insertPending(completed, REQUEST, T0);
+		runs.markRunning(completed, T0);
+		runs.markCompleted(completed, report(completed), STAGES, T0.plusSeconds(2), 2_000);
+		// accepted by the current process (created after its start) while recovery runs
+		UUID current = UUID.randomUUID();
+		runs.insertPending(current, REQUEST, T0.plusSeconds(10));
+		runs.markRunning(current, T0.plusSeconds(10));
+
+		assertThat(runs.failUnfinished(AnalysisFailure.interrupted(), T0.plusSeconds(5), T0.plusSeconds(11)))
+			.isGreaterThanOrEqualTo(2);
+
+		assertThat(runs.findRun(current).orElseThrow().executionStatus()).isEqualTo(ExecutionStatus.RUNNING);
+
+		assertThat(runs.findRun(pending)).hasValueSatisfying(run -> {
+			assertThat(run.executionStatus()).isEqualTo(ExecutionStatus.FAILED);
+			assertThat(run.failure()).isEqualTo(AnalysisFailure.interrupted());
+			assertThat(run.durationMs()).isEqualTo(11_000L);
+		});
+		assertThat(runs.findRun(running)).hasValueSatisfying(run -> {
+			assertThat(run.failure().type()).isEqualTo(AnalysisFailure.Type.INTERRUPTED);
+			assertThat(run.startedAt()).isEqualTo(T0.plusSeconds(1));
+			assertThat(run.durationMs()).isEqualTo(10_000L);
+		});
+		assertThat(runs.findRun(completed).orElseThrow().executionStatus()).isEqualTo(ExecutionStatus.COMPLETED);
+	}
+
+	@Test
+	void storesModelOutputWithANulCharacterInsteadOfFailingTheCompletion() {
+		String withNul = "{\"statement\":\"Points" + "\\" + "u0000earned\"}";
+
+		assertThatThrownBy(() -> jdbc.sql("SELECT CAST(:json AS jsonb)::text").param("json", withNul)
+			.query(String.class)
+			.single()).isInstanceOf(DataAccessException.class);
+		assertThat(jdbc.sql("SELECT CAST(:json AS jsonb) ->> 'statement'")
+			.param("json", AnalysisRunRepository.jsonb(withNul))
+			.query(String.class)
+			.single()).isEqualTo("Points�earned");
 	}
 
 	@Test

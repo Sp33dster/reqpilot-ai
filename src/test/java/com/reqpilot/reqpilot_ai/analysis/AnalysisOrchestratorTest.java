@@ -29,6 +29,7 @@ import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmUsage;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmUsageMeter;
 import org.junit.jupiter.api.BeforeEach;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
@@ -50,8 +51,10 @@ class AnalysisOrchestratorTest {
 
 	private final Agent<TechnicalSpecification, QualityReview> qualityReviewer = mockAgent("quality-reviewer");
 
+	private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
 	private final AnalysisOrchestrator orchestrator = new AnalysisOrchestrator(contextDiscovery, businessAnalyst,
-			technicalQa, qualityReviewer);
+			technicalQa, qualityReviewer, new AnalysisMetrics(meters));
 
 	private final TechnicalSpecification technical = TechnicalQaFixtures.technicalSpecification();
 
@@ -208,6 +211,84 @@ class AnalysisOrchestratorTest {
 		assertThat(idDuringRun.get()).isEqualTo(second.analysisId().toString());
 		assertThat(first.analysisId()).isNotEqualTo(second.analysisId());
 		assertThat(MDC.get(AnalysisOrchestrator.MDC_KEY)).isNull();
+	}
+
+	@Test
+	void putsStageAndAgentIntoTheLoggingContextOnlyWhileTheStageRuns() {
+		AtomicReference<String> agentDuringRun = new AtomicReference<>();
+		AtomicReference<String> stageDuringRun = new AtomicReference<>();
+		given(businessAnalyst.execute(CONTEXT)).willAnswer(invocation -> {
+			agentDuringRun.set(MDC.get(AnalysisOrchestrator.MDC_AGENT));
+			stageDuringRun.set(MDC.get(AnalysisOrchestrator.MDC_STAGE));
+			return SPECIFICATION;
+		});
+
+		orchestrator.analyse(REQUEST);
+
+		assertThat(agentDuringRun.get()).isEqualTo("business-analyst");
+		assertThat(stageDuringRun.get()).isEqualTo("BUSINESS_ANALYSIS");
+		assertThat(MDC.get(AnalysisOrchestrator.MDC_AGENT)).isNull();
+		assertThat(MDC.get(AnalysisOrchestrator.MDC_STAGE)).isNull();
+	}
+
+	@Test
+	void measuresEveryStageAndCountsOnlyReportedTokens() {
+		given(businessAnalyst.execute(CONTEXT)).willAnswer(invocation -> {
+			LlmUsageMeter.recordChatCall("claude", 1200, 300, 1500);
+			return SPECIFICATION;
+		});
+		given(technicalQa.execute(SPECIFICATION)).willAnswer(invocation -> {
+			LlmUsageMeter.recordChatCall("claude", null, null, null);
+			return technical;
+		});
+
+		orchestrator.analyse(REQUEST);
+
+		assertThat(meters.get(AnalysisMetrics.STAGE).tag("outcome", "success").timers()).hasSize(4);
+		assertThat(meters.get(AnalysisMetrics.STAGE).tag("agent", "business-analyst").tag("error", "none").timer().count())
+			.isEqualTo(1);
+		assertThat(meters.get(AnalysisMetrics.TOKENS).tag("stage", "BUSINESS_ANALYSIS").tag("type", "prompt").counter()
+			.count()).isEqualTo(1200);
+		assertThat(meters.get(AnalysisMetrics.TOKENS).tag("stage", "BUSINESS_ANALYSIS").tag("type", "completion")
+			.counter()
+			.count()).isEqualTo(300);
+		// unreported usage is counted as an unknown call, never as 0 tokens
+		assertThat(meters.find(AnalysisMetrics.TOKENS).tag("stage", "TECHNICAL_QA").counters()).isEmpty();
+		assertThat(meters.get(AnalysisMetrics.CALLS).tag("stage", "TECHNICAL_QA").tag("usage", "unknown").counter()
+			.count()).isEqualTo(1);
+	}
+
+	@Test
+	void measuresTheFailedStageWithItsFailureClassAndUsedTokens() {
+		given(businessAnalyst.execute(CONTEXT)).willAnswer(invocation -> {
+			LlmUsageMeter.recordChatCall("claude", 900, 100, 1000);
+			throw new AgentOutputValidationException("business-analyst", List.of("userStories is missing"));
+		});
+
+		assertThatThrownBy(() -> orchestrator.analyse(REQUEST)).isInstanceOf(AnalysisFailedException.class);
+
+		assertThat(meters.get(AnalysisMetrics.STAGE)
+			.tag("stage", "BUSINESS_ANALYSIS")
+			.tag("outcome", "failure")
+			.tag("error", "OUTPUT_REJECTED")
+			.timer()
+			.count()).isEqualTo(1);
+		assertThat(meters.get(AnalysisMetrics.TOKENS).tag("stage", "BUSINESS_ANALYSIS").tag("type", "prompt").counter()
+			.count()).isEqualTo(900);
+	}
+
+	@Test
+	void namesTheFailureClassOfAFailedAiCallInLogsAndMetrics(CapturedOutput output) {
+		given(contextDiscovery.execute(any())).willThrow(
+				new LlmGatewayException(LlmGatewayException.Reason.RATE_LIMITED, "LLM chat request failed (HTTP 429)"));
+
+		assertThatThrownBy(() -> orchestrator.analyse(REQUEST)).isInstanceOf(AnalysisFailedException.class);
+
+		assertThat(output).contains("Stage CONTEXT_DISCOVERY (context-discovery) failed after")
+			.contains("[RATE_LIMITED]");
+		assertThat(meters.get(AnalysisMetrics.STAGE).tag("stage", "CONTEXT_DISCOVERY").tag("error", "RATE_LIMITED")
+			.timer()
+			.count()).isEqualTo(1);
 	}
 
 	@SuppressWarnings("unchecked")

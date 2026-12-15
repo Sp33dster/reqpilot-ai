@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import com.reqpilot.reqpilot_ai.agent.AnalysisRequest;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisStage;
@@ -40,6 +41,9 @@ public class AnalysisRunRepository {
 
 	private static final TypeReference<List<StageExecution>> STAGES = new TypeReference<>() {
 	};
+
+	/** The JSON escape for NUL, preceded by an even number of backslashes (group 1): a real escape. */
+	private static final Pattern NUL_ESCAPE = Pattern.compile("(?<!\\\\)((?:\\\\\\\\)*)\\\\u0000");
 
 	private final JdbcClient jdbc;
 
@@ -100,7 +104,7 @@ public class AnalysisRunRepository {
 			.param("id", id)
 			.param("reportStatus", report.status().name())
 			.param("schemaVersion", EngineeringReport.SCHEMA_VERSION)
-			.param("report", json.writeValueAsString(report))
+			.param("report", jsonb(json.writeValueAsString(report)))
 			.update();
 	}
 
@@ -130,6 +134,36 @@ public class AnalysisRunRepository {
 			.param("completedAt", timestamp(completedAt))
 			.param("durationMs", durationMs)
 			.update() == 1;
+	}
+
+	/**
+	 * Marks every pending or running run created before {@code createdBefore} {@code FAILED} with the
+	 * given failure; for recovery after a restart. Runs created later belong to the current process
+	 * and are never touched. The duration is measured from the start (or creation) of each run.
+	 * @return the number of runs marked
+	 */
+	public int failUnfinished(AnalysisFailure failure, Instant createdBefore, Instant completedAt) {
+		return jdbc.sql("""
+				UPDATE analysis_runs
+				SET execution_status = 'FAILED', started_at = COALESCE(started_at, :completedAt),
+				    failed_stage = NULL, failure_type = :failureType, failure_message = :failureMessage,
+				    failure_violations = '[]'::jsonb, completed_at = :completedAt,
+				    duration_ms = GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (:completedAt - COALESCE(started_at, created_at))) * 1000))
+				WHERE execution_status IN ('PENDING', 'RUNNING') AND created_at < :createdBefore""")
+			.param("createdBefore", timestamp(createdBefore))
+			.param("failureType", failure.type().name())
+			.param("failureMessage", failure.message())
+			.param("completedAt", timestamp(completedAt))
+			.update();
+	}
+
+	/**
+	 * PostgreSQL rejects the JSON escape for NUL in {@code jsonb} (and NUL in {@code text}). Model
+	 * output may contain it, which would fail the completion after all LLM calls: it is replaced by
+	 * U+FFFD. Only real escapes are replaced; an escaped backslash followed by "u0000" is text.
+	 */
+	static String jsonb(String json) {
+		return NUL_ESCAPE.matcher(json).replaceAll("$1\\\\uFFFD");
 	}
 
 	public Optional<AnalysisRun> findRun(UUID id) {

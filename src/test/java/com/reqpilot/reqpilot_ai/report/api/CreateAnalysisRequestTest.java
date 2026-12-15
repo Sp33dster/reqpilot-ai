@@ -3,6 +3,9 @@ package com.reqpilot.reqpilot_ai.report.api;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
+import jakarta.validation.ValidatorFactory;
 import org.junit.jupiter.api.Test;
 
 class CreateAnalysisRequestTest {
@@ -24,6 +27,19 @@ class CreateAnalysisRequestTest {
 			.hasMessage("featureBrief must not be blank");
 		assertThatThrownBy(() -> new CreateAnalysisRequest(" ", "LOYALTY", "Brief").toAnalysisRequest())
 			.hasMessage("projectId must not be blank");
+	}
+
+	@Test
+	void rejectsANulCharacterWhichTheDatabaseCannotStore() {
+		try (ValidatorFactory factory = Validation.buildDefaultValidatorFactory()) {
+			Validator validator = factory.getValidator();
+
+			assertThat(validator.validate(new CreateAnalysisRequest("ECOMMERCE", "LOYALTY", "Points" + (char) 0)))
+				.extracting(violation -> violation.getPropertyPath().toString())
+				.containsExactly("featureBrief");
+			assertThat(validator.validate(new CreateAnalysisRequest("ECOMMERCE", "LOYALTY", "Points\nfor\tpurchases.")))
+				.isEmpty();
+		}
 	}
 
 }

@@ -18,8 +18,10 @@ class UnavailableLlmGatewayConfigurationTest {
 	void registersFailingGatewayWhenChatModelIsNotOpenAi(String chatModel) {
 		runner.withPropertyValues("spring.ai.model.chat=" + chatModel).run(context -> {
 			LlmGateway gateway = context.getBean(LlmGateway.class);
+			// the standard test environment has no DIAL credentials: calls fail fast, classified, no network
 			assertThatThrownBy(() -> gateway.generateText(LlmPrompt.of("ping")))
-				.isInstanceOf(LlmGatewayException.class);
+				.isInstanceOfSatisfying(LlmGatewayException.class,
+						ex -> assertThat(ex.getReason()).isEqualTo(LlmGatewayException.Reason.NOT_CONFIGURED));
 		});
 	}
 

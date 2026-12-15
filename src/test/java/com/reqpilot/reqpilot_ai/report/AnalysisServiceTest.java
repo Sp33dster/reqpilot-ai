@@ -12,6 +12,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -22,6 +23,7 @@ import com.reqpilot.reqpilot_ai.agent.AnalysisRequest;
 import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaFixtures;
 import com.reqpilot.reqpilot_ai.agent.review.QualityReviewFixtures;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisFailedException;
+import com.reqpilot.reqpilot_ai.analysis.AnalysisMetrics;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisOrchestrator;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisResult;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisStage;
@@ -29,9 +31,12 @@ import com.reqpilot.reqpilot_ai.analysis.ExecutionStatus;
 import com.reqpilot.reqpilot_ai.analysis.ReviewOutcome;
 import com.reqpilot.reqpilot_ai.analysis.StageExecution;
 import com.reqpilot.reqpilot_ai.report.persistence.AnalysisRunRepository;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+
+import org.springframework.dao.DataIntegrityViolationException;
 
 class AnalysisServiceTest {
 
@@ -44,7 +49,10 @@ class AnalysisServiceTest {
 
 	private final AnalysisRunRepository runs = mock(AnalysisRunRepository.class);
 
-	private final AnalysisService service = new AnalysisService(orchestrator, new EngineeringReportAssembler(), runs);
+	private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
+	private final AnalysisService service = new AnalysisService(orchestrator, new EngineeringReportAssembler(), runs,
+			new AnalysisMetrics(meters));
 
 	@Test
 	void storesTheRunBeforeTheAgentsAndTheReportWithTheCompletedState() {
@@ -63,6 +71,73 @@ class AnalysisServiceTest {
 		assertThat(report.analysisId()).isEqualTo(id.getValue());
 		// the stored, returned report is the complete one
 		assertThat(report.withDetail(ReportDetail.FULL)).isSameAs(report);
+		assertThat(meters.get(AnalysisMetrics.WORKFLOW)
+			.tag("outcome", "COMPLETED")
+			.tag("report.status", report.status().name())
+			.tag("failure", "none")
+			.timer()
+			.count()).isEqualTo(1);
+	}
+
+	@Test
+	void storesADatabaseFailureAfterTheAgentsWithoutRowDataAndKeepsTheAnalysisId() {
+		given(orchestrator.analyse(any(UUID.class), eq(REQUEST))).willAnswer(invocation -> result(invocation.getArgument(0)));
+		willThrow(new DataIntegrityViolationException("Failing row contains (confidential brief)",
+				new SQLException("Failing row contains (confidential brief)", "23514")))
+			.given(runs)
+			.markCompleted(any(), any(), any(), any(), anyLong());
+		given(runs.markFailed(any(), any(), any(), any(), anyLong())).willReturn(true);
+
+		ArgumentCaptor<UUID> id = ArgumentCaptor.forClass(UUID.class);
+		assertThatThrownBy(() -> service.analyse(REQUEST))
+			.isInstanceOfSatisfying(AnalysisStorageException.class, ex -> {
+				verify(runs).insertPending(id.capture(), any(), any());
+				assertThat(ex.getAnalysisId()).isEqualTo(id.getValue());
+			})
+			.hasNoCause()
+			.hasMessageNotContaining("confidential");
+
+		ArgumentCaptor<AnalysisFailure> failure = ArgumentCaptor.forClass(AnalysisFailure.class);
+		verify(runs).markFailed(eq(id.getValue()), eq(List.of(DISCOVERY)), failure.capture(), any(Instant.class),
+				anyLong());
+		assertThat(failure.getValue().type()).isEqualTo(AnalysisFailure.Type.DATABASE_ERROR);
+		assertThat(failure.getValue().message()).contains("SQLState 23514").doesNotContain("confidential");
+		assertThat(meters.get(AnalysisMetrics.WORKFLOW).tag("outcome", "FAILED").tag("failure", "DATABASE_ERROR")
+			.timer()
+			.count()).isEqualTo(1);
+	}
+
+	@Test
+	void storesAFailureWhenTheRunCannotBeStartedSoItNeverStaysPending() {
+		willThrow(new IllegalStateException("transition impossible")).given(runs).markRunning(any(), any());
+
+		assertThatThrownBy(() -> service.analyse(REQUEST)).isInstanceOf(IllegalStateException.class);
+
+		verify(runs).markFailed(any(UUID.class), eq(List.of()), any(AnalysisFailure.class), any(Instant.class),
+				anyLong());
+		verify(orchestrator, never()).analyse(any(UUID.class), any());
+	}
+
+	@Test
+	void storesAFailureAlsoForAnError() {
+		var error = new StackOverflowError();
+		given(orchestrator.analyse(any(UUID.class), eq(REQUEST))).willThrow(error);
+
+		assertThatThrownBy(() -> service.analyse(REQUEST)).isSameAs(error);
+
+		ArgumentCaptor<AnalysisFailure> failure = ArgumentCaptor.forClass(AnalysisFailure.class);
+		verify(runs).markFailed(any(UUID.class), eq(List.of()), failure.capture(), any(Instant.class), anyLong());
+		assertThat(failure.getValue().type()).isEqualTo(AnalysisFailure.Type.UNEXPECTED_ERROR);
+	}
+
+	@Test
+	void marksUnfinishedRunsAsInterrupted() {
+		given(runs.failUnfinished(any(), any(), any())).willReturn(2);
+		Instant processStart = Instant.parse("2026-12-15T10:00:00Z");
+
+		assertThat(service.failInterruptedRuns(processStart)).isEqualTo(2);
+
+		verify(runs).failUnfinished(eq(AnalysisFailure.interrupted()), eq(processStart), any(Instant.class));
 	}
 
 	@Test

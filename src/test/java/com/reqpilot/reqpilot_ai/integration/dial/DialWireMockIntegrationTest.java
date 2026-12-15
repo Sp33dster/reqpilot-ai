@@ -14,9 +14,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import com.reqpilot.reqpilot_ai.shared.llm.EmbeddingGateway;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException.Reason;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmPrompt;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmResponseFormatException;
 import java.time.Duration;
@@ -25,6 +27,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -43,7 +47,7 @@ import org.springframework.test.context.TestPropertySource;
 @TestPropertySource(properties = { "reqpilot.dial.api-key=test-key",
 		"spring.ai.openai.chat.model=anthropic.claude-sonnet-5-5",
 		"spring.ai.openai.embedding.model=text-embedding-3-small-1", "spring.ai.openai.embedding.max-retries=0",
-		"spring.ai.openai.chat.timeout=1s" })
+		"spring.ai.openai.chat.timeout=1s", "spring.ai.openai.chat.max-retries=1" })
 @ExtendWith(OutputCaptureExtension.class)
 class DialWireMockIntegrationTest {
 
@@ -106,7 +110,11 @@ class DialWireMockIntegrationTest {
 		dial.stubFor(post(urlPathEqualTo(CHAT_PATH)).willReturn(okJson(chatCompletion("Paris, obviously."))));
 
 		assertThatThrownBy(() -> llmGateway.generateStructured(LlmPrompt.of("Capital of France?"), Capital.class))
-			.isInstanceOf(LlmResponseFormatException.class);
+			.isInstanceOf(LlmResponseFormatException.class)
+			.extracting(ex -> ((LlmGatewayException) ex).getReason())
+			.isEqualTo(Reason.INVALID_RESPONSE);
+		// a malformed answer is not retried by the SDK and not by the workflow
+		dial.verify(1, postRequestedFor(urlPathEqualTo(CHAT_PATH)));
 	}
 
 	@Test
@@ -140,7 +148,71 @@ class DialWireMockIntegrationTest {
 			.hasMessageContaining("check DIAL_API_KEY")
 			.hasMessageNotContaining("test-key")
 			.hasMessageNotContaining("Unauthorized\"")
-			.hasNoCause();
+			.hasNoCause()
+			.extracting(ex -> ((LlmGatewayException) ex).getReason())
+			.isEqualTo(Reason.AUTHENTICATION);
+		// never retried: the same key fails again
+		dial.verify(1, postRequestedFor(urlPathEqualTo(CHAT_PATH)));
+	}
+
+	@Test
+	void failsOnAuthorizationErrorWithoutRetry() {
+		dial.stubFor(post(urlPathEqualTo(CHAT_PATH)).willReturn(aResponse().withStatus(403)
+			.withHeader("Content-Type", "application/json")
+			.withBody("{\"error\":{\"message\":\"Forbidden for key test-key\",\"code\":\"403\"}}")));
+
+		assertThatThrownBy(() -> llmGateway.generateText(LlmPrompt.of("ping")))
+			.isInstanceOf(LlmGatewayException.class)
+			.hasMessageContaining("HTTP 403")
+			.hasMessageNotContaining("Forbidden")
+			.extracting(ex -> ((LlmGatewayException) ex).getReason())
+			.isEqualTo(Reason.AUTHORIZATION);
+		dial.verify(1, postRequestedFor(urlPathEqualTo(CHAT_PATH)));
+	}
+
+	@Test
+	void retriesARateLimitOnceAndHonoursRetryAfter() {
+		dial.stubFor(post(urlPathEqualTo(CHAT_PATH)).inScenario("rate limit")
+			.whenScenarioStateIs(Scenario.STARTED)
+			.willReturn(aResponse().withStatus(429).withHeader("Retry-After-Ms", "50"))
+			.willSetStateTo("recovered"));
+		dial.stubFor(post(urlPathEqualTo(CHAT_PATH)).inScenario("rate limit")
+			.whenScenarioStateIs("recovered")
+			.willReturn(okJson(chatCompletion("pong"))));
+
+		assertThat(llmGateway.generateText(LlmPrompt.of("ping"))).isEqualTo("pong");
+		dial.verify(2, postRequestedFor(urlPathEqualTo(CHAT_PATH)));
+	}
+
+	@Test
+	void failsAfterOneRetryWhenTheRateLimitPersists() {
+		dial.stubFor(post(urlPathEqualTo(CHAT_PATH))
+			.willReturn(aResponse().withStatus(429).withHeader("Retry-After-Ms", "50")));
+
+		assertThatThrownBy(() -> llmGateway.generateText(LlmPrompt.of("ping")))
+			.isInstanceOf(LlmGatewayException.class)
+			.hasMessageContaining("HTTP 429")
+			.extracting(ex -> ((LlmGatewayException) ex).getReason())
+			.isEqualTo(Reason.RATE_LIMITED);
+		// bounded: one attempt plus one retry, never more
+		dial.verify(2, postRequestedFor(urlPathEqualTo(CHAT_PATH)));
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = { 500, 503 })
+	void reportsAnUnavailableServiceAfterOneRetry(int status) {
+		dial.stubFor(post(urlPathEqualTo(CHAT_PATH))
+			.willReturn(aResponse().withStatus(status).withHeader("Retry-After-Ms", "50")
+				.withHeader("Content-Type", "application/json")
+				.withBody("{\"error\":{\"message\":\"upstream secret failure\"}}")));
+
+		assertThatThrownBy(() -> llmGateway.generateText(LlmPrompt.of("ping")))
+			.isInstanceOf(LlmGatewayException.class)
+			.hasMessageContaining("HTTP " + status)
+			.hasMessageNotContaining("secret")
+			.extracting(ex -> ((LlmGatewayException) ex).getReason())
+			.isEqualTo(Reason.UNAVAILABLE);
+		dial.verify(2, postRequestedFor(urlPathEqualTo(CHAT_PATH)));
 	}
 
 	@Test
@@ -152,8 +224,12 @@ class DialWireMockIntegrationTest {
 			.isInstanceOf(LlmGatewayException.class)
 			.hasMessageContaining("to deployment anthropic.claude-sonnet-5-5 at " + dial.baseUrl())
 			.hasMessageContaining("failed after")
-			.hasMessageContaining("did not answer in time");
-		assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(4));
+			.hasMessageContaining("did not answer in time")
+			.extracting(ex -> ((LlmGatewayException) ex).getReason())
+			.isEqualTo(Reason.TIMEOUT);
+		// bounded: two attempts of 1 s each plus backoff, not the 5 s delay of the stub
+		assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(4500));
+		dial.verify(2, postRequestedFor(urlPathEqualTo(CHAT_PATH)));
 	}
 
 	@Test

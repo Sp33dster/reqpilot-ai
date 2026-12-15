@@ -5,6 +5,7 @@ import java.util.List;
 
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException.Reason;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmPrompt;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmResponseFormatException;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmUsageMeter;
@@ -103,15 +104,17 @@ class DialLlmGateway implements LlmGateway {
 		catch (RuntimeException ex) {
 			long elapsedMs = elapsedMs(start);
 			String cause = ProviderFailures.describe(ex);
-			log.warn("DIAL chat call to deployment {} at {} failed after {} ms: {}", deployment, host, elapsedMs, cause);
-			throw new LlmGatewayException("LLM chat request to deployment " + deployment + " at " + host
+			Reason reason = ProviderFailures.reasonOf(ex);
+			log.warn("DIAL chat call to deployment {} at {} failed after {} ms ({}): {}", deployment, host, elapsedMs,
+					reason, cause);
+			throw new LlmGatewayException(reason, "LLM chat request to deployment " + deployment + " at " + host
 					+ " failed after " + elapsedMs + " ms (" + cause + ")");
 		}
 		String answer = textOf(response);
 		if (answer == null || answer.isBlank()) {
 			log.warn("DIAL chat call to deployment {} returned an empty response after {} ms", deployment,
 					elapsedMs(start));
-			throw new LlmGatewayException("LLM returned an empty response");
+			throw new LlmGatewayException(Reason.INVALID_RESPONSE, "LLM returned an empty response");
 		}
 		log.info("DIAL chat call completed in {} ms ({} response chars)", elapsedMs(start), answer.length());
 		recordUsage(response);

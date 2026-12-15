@@ -36,10 +36,13 @@ spring:
       chat:
         # Used as the DIAL deployment name in the request path.
         model: ${DIAL_CHAT_MODEL:anthropic.claude-sonnet-5-5}
-        # Upper bound for one completion. No SDK retries: a retried completion is paid again and
-        # would multiply the blocking time; the Java workflow decides about retries explicitly.
+        # Upper bound for one attempt of one completion (connect + answer).
         timeout: 120s
-        max-retries: 0
+        # The OpenAI SDK is the only retry layer (Spring AI 2.1 adds none, the workflow none). It
+        # retries 408, 409, 429, 5xx and I/O errors (also timeouts) with exponential backoff and
+        # honours Retry-After; never 401/403 or other 4xx. One retry bridges a short DIAL hiccup or
+        # rate limit. Worst case per stage: 2 x timeout + backoff (about 4 minutes).
+        max-retries: 1
       embedding:
         model: ${DIAL_EMBEDDING_MODEL:text-embedding-3-small-1}
         # Embedding calls are short and safe to repeat on 408/429/5xx and I/O errors.
@@ -69,11 +72,20 @@ spring:
         # schema initialisation, which is disabled; documents the intended state.
         index-type: none
 
+# Actuator: health (with database) and Micrometer metrics, e.g. /actuator/metrics/reqpilot.analysis.stage
+# and the Spring AI chat metrics (gen_ai.client.operation). No other endpoints over HTTP.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
 logging:
   pattern:
-    # Prefixes every log line with the analysis id of the running workflow (MDC key "analysisId",
-    # set by analysis.AnalysisOrchestrator); "-" outside an analysis.
-    correlation: "[%X{analysisId:--}] "
+    # Prefixes every log line with the analysis id of the running workflow and the agent of the
+    # running stage (MDC keys "analysisId" and "agent", set by analysis.AnalysisOrchestrator);
+    # "-" outside an analysis or stage.
+    correlation: "[%X{analysisId:--} %X{agent:--}] "
 
 reqpilot:
   # Knowledge base (RAG): Markdown documents chunked, embedded through DIAL and stored in pgvector.

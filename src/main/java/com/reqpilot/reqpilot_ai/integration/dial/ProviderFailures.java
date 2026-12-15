@@ -14,7 +14,10 @@ import java.util.concurrent.TimeoutException;
 
 import javax.net.ssl.SSLException;
 
+import com.openai.errors.OpenAIInvalidDataException;
+import com.openai.errors.OpenAIIoException;
 import com.openai.errors.OpenAIServiceException;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException.Reason;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.TokenStreamLocation;
@@ -66,6 +69,45 @@ final class ProviderFailures {
 		return description.toString();
 	}
 
+	/**
+	 * Classifies a provider failure: the first HTTP status or known network, timeout or parsing
+	 * exception in the cause chain decides.
+	 */
+	static Reason reasonOf(Throwable failure) {
+		Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+		for (Throwable current = failure; current != null && seen.add(current); current = current.getCause()) {
+			Reason reason = switch (current) {
+				case OpenAIServiceException serviceException -> reasonOf(serviceException.statusCode());
+				case HttpTimeoutException ignored -> Reason.TIMEOUT;
+				case TimeoutException ignored -> Reason.TIMEOUT;
+				// SocketTimeoutException and OkHttp's call timeout ("timeout") are InterruptedIOExceptions
+				case InterruptedIOException ignored -> Reason.TIMEOUT;
+				case OpenAIInvalidDataException ignored -> Reason.INVALID_RESPONSE;
+				case JacksonException ignored -> Reason.INVALID_RESPONSE;
+				case UnknownHostException ignored -> Reason.UNAVAILABLE;
+				case SocketException ignored -> Reason.UNAVAILABLE;
+				case EOFException ignored -> Reason.UNAVAILABLE;
+				case SSLException ignored -> Reason.UNAVAILABLE;
+				default -> null;
+			};
+			if (reason != null) {
+				return reason;
+			}
+		}
+		// An I/O failure without a recognised cause: the provider could not be reached.
+		return failure instanceof OpenAIIoException ? Reason.UNAVAILABLE : Reason.UNKNOWN;
+	}
+
+	static Reason reasonOf(int httpStatus) {
+		return switch (httpStatus) {
+			case 401 -> Reason.AUTHENTICATION;
+			case 403 -> Reason.AUTHORIZATION;
+			case 408 -> Reason.TIMEOUT;
+			case 429 -> Reason.RATE_LIMITED;
+			default -> httpStatus >= 500 ? Reason.UNAVAILABLE : Reason.REQUEST_REJECTED;
+		};
+	}
+
 	/** E.g. {@code "StreamReadException at line 1, column 5"}. */
 	static String describeParseFailure(RuntimeException failure) {
 		String type = failure.getClass().getSimpleName();
@@ -115,7 +157,8 @@ final class ProviderFailures {
 
 	private static @Nullable String httpHint(int status) {
 		return switch (status) {
-			case 401, 403 -> "DIAL rejected the API key or its permissions; check DIAL_API_KEY";
+			case 401 -> "DIAL rejected the API key; check DIAL_API_KEY";
+			case 403 -> "the DIAL key has no access to this deployment; check DIAL_API_KEY and the model id";
 			case 404 -> "unknown deployment or path; check DIAL_CHAT_MODEL and that DIAL_BASE_URL has no /openai suffix";
 			case 429 -> "rate limit or quota of the DIAL key exceeded";
 			default -> status >= 500 ? "DIAL or the model provider failed; retry later" : null;

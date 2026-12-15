@@ -5,6 +5,7 @@ import java.util.List;
 
 import com.reqpilot.reqpilot_ai.shared.llm.EmbeddingGateway;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException.Reason;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmUsageMeter;
 
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -61,14 +62,14 @@ class DialEmbeddingGateway implements EmbeddingGateway {
 			vectors = embeddingModel.embed(batch);
 		}
 		catch (RuntimeException ex) {
-			throw new LlmGatewayException("Embedding request failed (" + ProviderFailures.describe(ex) + ")");
+			throw new LlmGatewayException(ProviderFailures.reasonOf(ex), "Embedding request failed (" + ProviderFailures.describe(ex) + ")");
 		}
 		if (vectors == null || vectors.size() != batch.size()) {
-			throw new LlmGatewayException("Embedding response contains " + (vectors == null ? 0 : vectors.size())
+			throw new LlmGatewayException(Reason.INVALID_RESPONSE, "Embedding response contains " + (vectors == null ? 0 : vectors.size())
 					+ " vectors for " + batch.size() + " inputs");
 		}
 		if (vectors.stream().anyMatch(vector -> vector == null || vector.length == 0)) {
-			throw new LlmGatewayException("Embedding response contains an empty vector");
+			throw new LlmGatewayException(Reason.INVALID_RESPONSE, "Embedding response contains an empty vector");
 		}
 		LlmUsageMeter.recordEmbeddingCall(deployment);
 		return vectors;

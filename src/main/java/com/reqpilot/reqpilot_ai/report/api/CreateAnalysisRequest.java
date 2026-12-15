@@ -22,7 +22,11 @@ public record CreateAnalysisRequest(
 		@Schema(description = "Incomplete business description of the feature",
 				example = "Customers should be able to collect loyalty points for purchases and exchange them for discounts.",
 				maxLength = AnalysisRequest.MAX_FEATURE_DESCRIPTION_LENGTH) @NotBlank @Size(
-						max = AnalysisRequest.MAX_FEATURE_DESCRIPTION_LENGTH) String featureBrief) {
+						max = AnalysisRequest.MAX_FEATURE_DESCRIPTION_LENGTH) @Pattern(regexp = NO_NUL,
+								message = "must not contain NUL characters") String featureBrief) {
+
+	/** PostgreSQL cannot store NUL in text columns; without this check the insert fails with a 500. */
+	static final String NO_NUL = "[^\\x00]*";
 
 	static final String KEY_FORMAT = "^[A-Z][A-Z0-9_]{1,31}$";
 

@@ -34,7 +34,7 @@ class UnavailableLlmGatewayConfiguration {
 			}
 
 			private LlmGatewayException unavailable() {
-				return new LlmGatewayException(
+				return new LlmGatewayException(LlmGatewayException.Reason.NOT_CONFIGURED,
 						"No LLM gateway for the configured chat model (spring.ai.model.chat is not 'openai')");
 			}
 		};

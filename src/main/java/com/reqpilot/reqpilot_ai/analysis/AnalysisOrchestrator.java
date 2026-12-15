@@ -34,8 +34,10 @@ import org.springframework.stereotype.Service;
  * </pre>
  *
  * Each stage receives only the typed, validated output of the previous one (no conversation
- * history). The first failing stage stops the workflow. Every stage is timed; the analysis id is
- * put into the logging MDC as {@code analysisId} for the duration of the run.
+ * history). The first failing stage stops the workflow. Every stage is timed and measured
+ * ({@link AnalysisMetrics}); the analysis id is put into the logging MDC as {@code analysisId} for
+ * the duration of the run, stage and agent name as {@code analysisStage} and {@code agent} while
+ * a stage runs.
  *
  * <p>Not transactional on purpose: the stages call remote LLMs, so no database transaction may be
  * open around them. Synchronous: no executor, no broker. The Quality Reviewer only reports: its
@@ -49,6 +51,11 @@ public class AnalysisOrchestrator {
 
 	static final String MDC_KEY = "analysisId";
 
+	/** MDC keys set while a stage runs, so every log line of an agent and its LLM calls names it. */
+	static final String MDC_STAGE = "analysisStage";
+
+	static final String MDC_AGENT = "agent";
+
 	private static final Logger log = LoggerFactory.getLogger(AnalysisOrchestrator.class);
 
 	private final Agent<AnalysisRequest, RequirementContext> contextDiscovery;
@@ -59,14 +66,17 @@ public class AnalysisOrchestrator {
 
 	private final Agent<TechnicalSpecification, QualityReview> qualityReviewer;
 
+	private final AnalysisMetrics metrics;
+
 	public AnalysisOrchestrator(Agent<AnalysisRequest, RequirementContext> contextDiscovery,
 			Agent<RequirementContext, RequirementSpecification> businessAnalyst,
 			Agent<RequirementSpecification, TechnicalSpecification> technicalQa,
-			Agent<TechnicalSpecification, QualityReview> qualityReviewer) {
+			Agent<TechnicalSpecification, QualityReview> qualityReviewer, AnalysisMetrics metrics) {
 		this.contextDiscovery = contextDiscovery;
 		this.businessAnalyst = businessAnalyst;
 		this.technicalQa = technicalQa;
 		this.qualityReviewer = qualityReviewer;
+		this.metrics = metrics;
 	}
 
 	/**
@@ -81,7 +91,7 @@ public class AnalysisOrchestrator {
 	 * @throws AnalysisFailedException if a stage fails; later stages are not run
 	 */
 	public AnalysisResult analyse(UUID analysisId, AnalysisRequest request) {
-		var run = new Run(analysisId);
+		var run = new Run(analysisId, metrics);
 		MDC.put(MDC_KEY, run.id.toString());
 		try {
 			log.info("Analysis started for project {} / {}", request.projectKey(), request.featureAreaCode());
@@ -106,30 +116,46 @@ public class AnalysisOrchestrator {
 
 		private final UUID id;
 
+		private final AnalysisMetrics metrics;
+
 		private final Instant startedAt = Instant.now();
 
 		private final List<StageExecution> completed = new ArrayList<>();
 
-		private Run(UUID id) {
+		private Run(UUID id, AnalysisMetrics metrics) {
 			this.id = id;
+			this.metrics = metrics;
 		}
 
 		private <I, O> O stage(AnalysisStage stage, Agent<I, O> agent, I input, Function<O, String> promptVersion) {
+			MDC.put(MDC_STAGE, stage.name());
+			MDC.put(MDC_AGENT, agent.name());
 			long started = System.nanoTime();
-			O output;
-			LlmUsage usage;
 			try (LlmUsageMeter.Scope meter = LlmUsageMeter.open()) {
-				output = agent.execute(input);
-				usage = meter.usage();
+				O output;
+				try {
+					output = agent.execute(input);
+				}
+				catch (RuntimeException ex) {
+					long durationMs = elapsedMs(started);
+					// Tokens of a rejected answer were used too: they count in the metrics.
+					metrics.stageFailed(stage, agent.name(), durationMs, meter.usage(), ex);
+					log.warn("Stage {} ({}) failed after {} ms [{}]: {}", stage, agent.name(), durationMs,
+							AnalysisMetrics.errorOf(ex), describe(ex));
+					throw new AnalysisFailedException(id, stage, completed, ex);
+				}
+				long durationMs = elapsedMs(started);
+				LlmUsage usage = meter.usage();
+				completed.add(new StageExecution(stage, agent.name(), promptVersion.apply(output), durationMs, usage));
+				metrics.stageCompleted(stage, agent.name(), durationMs, usage);
+				log.info("Stage {} ({}) completed in {} ms ({} chat calls, tokens {})", stage, agent.name(), durationMs,
+						usage.chatCalls(), usage.totalTokens() == null ? "not reported" : usage.totalTokens());
+				return output;
 			}
-			catch (RuntimeException ex) {
-				log.warn("Stage {} ({}) failed after {} ms: {}", stage, agent.name(), elapsedMs(started), describe(ex));
-				throw new AnalysisFailedException(id, stage, completed, ex);
+			finally {
+				MDC.remove(MDC_STAGE);
+				MDC.remove(MDC_AGENT);
 			}
-			long durationMs = elapsedMs(started);
-			completed.add(new StageExecution(stage, agent.name(), promptVersion.apply(output), durationMs, usage));
-			log.info("Stage {} ({}) completed in {} ms", stage, agent.name(), durationMs);
-			return output;
 		}
 
 		/**

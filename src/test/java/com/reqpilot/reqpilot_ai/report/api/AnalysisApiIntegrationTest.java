@@ -7,6 +7,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -44,9 +45,12 @@ import com.reqpilot.reqpilot_ai.report.EngineeringReport;
 import com.reqpilot.reqpilot_ai.report.MarkdownReportRenderer;
 import com.reqpilot.reqpilot_ai.requirement.demo.DemoDatasetLoader;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.MDC;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -245,6 +249,60 @@ class AnalysisApiIntegrationTest {
 			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
 			.andExpect(jsonPath("$.executionStatus").value("FAILED"));
 		mvc.perform(get("/api/v1/analyses/{id}/report/markdown", id)).andExpect(status().isConflict());
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "AUTHENTICATION, 502, false", "AUTHORIZATION, 502, false", "RATE_LIMITED, 503, true",
+			"UNAVAILABLE, 503, true", "TIMEOUT, 504, true", "INVALID_RESPONSE, 502, false" })
+	void translatesAFailedAiCallAndStoresTheFailedStage(LlmGatewayException.Reason reason, int status,
+			boolean retryable) throws Exception {
+		given(llmGateway.generateStructured(any(), eq(ContextDiscoveryResponse.class)))
+			.willReturn(contextDiscoveryAnswer());
+		given(llmGateway.generateStructured(any(), eq(BusinessAnalystResponse.class)))
+			.willThrow(new LlmGatewayException(reason, "LLM chat request to deployment secret-deployment failed"));
+
+		String id = mvc
+			.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+				.content(AnalysisController.DEMO_REQUEST))
+			.andExpect(status().is(status))
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.aiFailure").value(reason.name()))
+			.andExpect(jsonPath("$.retryable").value(retryable))
+			.andExpect(jsonPath("$.failedStage").value("BUSINESS_ANALYSIS"))
+			.andExpect(jsonPath("$.detail", not(containsString("secret"))))
+			.andReturn()
+			.getResponse()
+			.getHeader(AnalysisController.ANALYSIS_ID_HEADER);
+
+		mvc.perform(get("/api/v1/analyses/{id}", id))
+			.andExpect(jsonPath("$.executionStatus").value("FAILED"))
+			.andExpect(jsonPath("$.failure.failedStage").value("BUSINESS_ANALYSIS"))
+			.andExpect(jsonPath("$.failure.type")
+				.value(reason == LlmGatewayException.Reason.INVALID_RESPONSE ? "AI_OUTPUT_UNREADABLE" : "AI_CALL_FAILED"))
+			.andExpect(jsonPath("$.failure.message", not(containsString("secret"))))
+			.andExpect(jsonPath("$.stages[*].stage", contains("CONTEXT_DISCOVERY")));
+	}
+
+	@Test
+	void answersServiceUnavailableWhenNoAiServiceIsConfigured() throws Exception {
+		// what the fallback gateway of the standard test profile throws (UnavailableLlmGatewayConfigurationTest)
+		given(llmGateway.generateStructured(any(), any())).willThrow(new LlmGatewayException(
+				LlmGatewayException.Reason.NOT_CONFIGURED, "No LLM gateway for the configured chat model"));
+
+		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+			.content(AnalysisController.DEMO_REQUEST))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.title").value("AI service not configured"))
+			.andExpect(jsonPath("$.aiFailure").value("NOT_CONFIGURED"));
+	}
+
+	@Test
+	void rejectsANulCharacterBeforeStoringAnything() throws Exception {
+		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+			.content("{\"projectId\": \"ECOMMERCE\", \"featureArea\": \"LOYALTY\", \"featureBrief\": \"Points\\u0000\"}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.errors[0].field").value("featureBrief"));
+		verifyNoInteractions(llmGateway);
 	}
 
 	@Test

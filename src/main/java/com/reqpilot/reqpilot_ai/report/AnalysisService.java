@@ -8,15 +8,18 @@ import java.util.UUID;
 
 import com.reqpilot.reqpilot_ai.agent.AnalysisRequest;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisFailedException;
+import com.reqpilot.reqpilot_ai.analysis.AnalysisMetrics;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisOrchestrator;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisResult;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisStage;
+import com.reqpilot.reqpilot_ai.analysis.ExecutionStatus;
 import com.reqpilot.reqpilot_ai.analysis.StageExecution;
 import com.reqpilot.reqpilot_ai.report.persistence.AnalysisRunRepository;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
 /**
@@ -30,7 +33,11 @@ import org.springframework.stereotype.Service;
  *  or tx: → FAILED with completed stages and sanitized failure
  * </pre>
  *
- * Not transactional on purpose: no database transaction is open while an LLM request runs. The
+ * A database failure after the insert is stored as {@code FAILED} ({@code DATABASE_ERROR}) if
+ * possible and surfaces as {@link AnalysisStorageException}; runs left unfinished by a crash are
+ * marked {@code INTERRUPTED} at the next start ({@link #failInterruptedRuns(Instant)}).
+ *
+ * <p>Not transactional on purpose: no database transaction is open while an LLM request runs. The
  * stored JSON report ({@code FULL} detail) is the canonical representation; Markdown is rendered
  * from it.
  */
@@ -45,11 +52,14 @@ public class AnalysisService {
 
 	private final AnalysisRunRepository runs;
 
+	private final AnalysisMetrics metrics;
+
 	public AnalysisService(AnalysisOrchestrator orchestrator, EngineeringReportAssembler assembler,
-			AnalysisRunRepository runs) {
+			AnalysisRunRepository runs, AnalysisMetrics metrics) {
 		this.orchestrator = orchestrator;
 		this.assembler = assembler;
 		this.runs = runs;
+		this.metrics = metrics;
 	}
 
 	/**
@@ -60,34 +70,48 @@ public class AnalysisService {
 	 */
 	public EngineeringReport analyse(AnalysisRequest request) {
 		UUID id = UUID.randomUUID();
+		// A database failure here stops the analysis before any LLM call (DataAccessException).
 		runs.insertPending(id, request, now());
 		Instant startedAt = now();
-		runs.markRunning(id, startedAt);
-
-		AnalysisResult result;
+		List<StageExecution> completedStages = List.of();
 		try {
-			result = orchestrator.analyse(id, request);
+			runs.markRunning(id, startedAt);
+			AnalysisResult result = orchestrator.analyse(id, request);
+			completedStages = result.stages();
+			EngineeringReport report = assembler.assemble(result);
+			Instant completedAt = now();
+			long durationMs = millis(startedAt, completedAt);
+			runs.markCompleted(id, report, result.stages(), completedAt, durationMs);
+			metrics.workflowFinished(ExecutionStatus.COMPLETED, report.status().name(), null, durationMs);
+			log.info("Analysis {} stored as COMPLETED with report status {} after {} ms", id, report.status(),
+					durationMs);
+			return report;
 		}
 		catch (AnalysisFailedException ex) {
 			fail(id, startedAt, ex.getCompletedStages(), AnalysisFailure.of(ex.getFailedStage(), ex.getCause()));
 			throw ex;
 		}
-		catch (RuntimeException ex) {
-			fail(id, startedAt, List.of(), AnalysisFailure.of(null, ex));
+		catch (DataAccessException ex) {
+			AnalysisFailure failure = AnalysisFailure.of(null, ex);
+			fail(id, startedAt, completedStages, failure);
+			throw new AnalysisStorageException(id, failure.message());
+		}
+		// Errors too: a run must never stay RUNNING because of e.g. an OutOfMemoryError.
+		catch (RuntimeException | Error ex) {
+			fail(id, startedAt, completedStages, AnalysisFailure.of(null, ex));
 			throw ex;
 		}
+	}
 
-		try {
-			EngineeringReport report = assembler.assemble(result);
-			Instant completedAt = now();
-			runs.markCompleted(id, report, result.stages(), completedAt, millis(startedAt, completedAt));
-			log.info("Analysis {} stored as COMPLETED with report status {}", id, report.status());
-			return report;
-		}
-		catch (RuntimeException ex) {
-			fail(id, startedAt, result.stages(), AnalysisFailure.of(null, ex));
-			throw ex;
-		}
+	/**
+	 * Marks runs that a previous process left pending or running as {@code FAILED}
+	 * ({@code INTERRUPTED}). Only runs created before {@code processStart} are affected, so analyses
+	 * accepted by this process (the web server may already serve requests) are never touched. This
+	 * application runs as a single instance: no other process can be working on older runs.
+	 * @return the number of runs marked
+	 */
+	public int failInterruptedRuns(Instant processStart) {
+		return runs.failUnfinished(AnalysisFailure.interrupted(), processStart, now());
 	}
 
 	public AnalysisRun run(UUID analysisId) {
@@ -108,8 +132,10 @@ public class AnalysisService {
 	/** Stores the failure; a database error here is logged and never hides the original failure. */
 	private void fail(UUID id, Instant startedAt, List<StageExecution> completedStages, AnalysisFailure failure) {
 		Instant completedAt = now();
+		long durationMs = millis(startedAt, completedAt);
+		metrics.workflowFinished(ExecutionStatus.FAILED, null, failure.type().name(), durationMs);
 		try {
-			if (runs.markFailed(id, completedStages, failure, completedAt, millis(startedAt, completedAt))) {
+			if (runs.markFailed(id, completedStages, failure, completedAt, durationMs)) {
 				log.info("Analysis {} stored as FAILED ({}{})", id, failure.type(), stageOf(failure.failedStage()));
 			}
 			else {
@@ -117,8 +143,9 @@ public class AnalysisService {
 			}
 		}
 		catch (RuntimeException storeFailure) {
-			log.error("Analysis {} failed ({}) and its FAILED state could not be stored: {}", id, failure.type(),
-					storeFailure.getClass().getName());
+			log.error("Analysis {} failed ({}) and its FAILED state could not be stored: {}{}; it is marked "
+					+ "INTERRUPTED at the next start", id, failure.type(), storeFailure.getClass().getName(),
+					storeFailure instanceof DataAccessException database ? AnalysisFailure.sqlState(database) : "");
 		}
 	}
 

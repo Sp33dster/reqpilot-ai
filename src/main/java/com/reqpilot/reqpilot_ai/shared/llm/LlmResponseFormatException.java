@@ -9,7 +9,7 @@ public class LlmResponseFormatException extends LlmGatewayException {
 	private final Class<?> responseType;
 
 	public LlmResponseFormatException(Class<?> responseType, String message) {
-		super(message);
+		super(Reason.INVALID_RESPONSE, message);
 		this.responseType = responseType;
 	}
 
