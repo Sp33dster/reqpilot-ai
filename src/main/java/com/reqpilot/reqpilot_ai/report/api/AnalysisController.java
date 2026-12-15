@@ -1,12 +1,14 @@
 package com.reqpilot.reqpilot_ai.report.api;
 
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
 
-import com.reqpilot.reqpilot_ai.analysis.AnalysisOrchestrator;
-import com.reqpilot.reqpilot_ai.analysis.AnalysisResult;
+import com.reqpilot.reqpilot_ai.report.AnalysisRun;
+import com.reqpilot.reqpilot_ai.report.AnalysisService;
 import com.reqpilot.reqpilot_ai.report.EngineeringReport;
-import com.reqpilot.reqpilot_ai.report.EngineeringReportAssembler;
-import com.reqpilot.reqpilot_ai.report.EngineeringReportMarkdown;
+import com.reqpilot.reqpilot_ai.report.MarkdownReportRenderer;
 import com.reqpilot.reqpilot_ai.report.ReportDetail;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -23,6 +25,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.MimeTypeUtils;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -31,14 +35,15 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Runs an analysis synchronously and returns its preliminary {@link EngineeringReport}, as JSON or,
- * for {@code Accept: text/markdown}, as a readable Markdown document. Lives in the {@code report}
- * module because it returns a report: {@code report} may depend on {@code analysis}, not the other
- * way round.
+ * Analyses and their stored reports. {@code POST} runs an analysis synchronously, stores run and
+ * report and returns the report; the {@code GET} endpoints read the history from PostgreSQL. The
+ * JSON report is canonical; Markdown is rendered from the same stored report by
+ * {@link MarkdownReportRenderer}. Lives in the {@code report} module because it returns reports:
+ * {@code report} may depend on {@code analysis}, not the other way round.
  */
 @RestController
 @RequestMapping("/api/v1/analyses")
-@Tag(name = "Analyses", description = "Requirements analysis by the agent workflow")
+@Tag(name = "Analyses", description = "Requirements analysis by the agent workflow, with stored history")
 class AnalysisController {
 
 	static final String ANALYSIS_ID_HEADER = "X-Analysis-Id";
@@ -50,45 +55,48 @@ class AnalysisController {
 			  "featureBrief": "Customers should be able to collect loyalty points for purchases and exchange them for discounts."
 			}""";
 
-	private static final MediaType MARKDOWN = MediaType.parseMediaType(EngineeringReportMarkdown.MEDIA_TYPE);
+	private static final MediaType MARKDOWN = MediaType.parseMediaType(MarkdownReportRenderer.MEDIA_TYPE);
 
-	private final AnalysisOrchestrator orchestrator;
+	private static final MediaType MARKDOWN_UTF8 = new MediaType(MARKDOWN, StandardCharsets.UTF_8);
 
-	private final EngineeringReportAssembler assembler;
+	private static final String DETAIL_DESCRIPTION = "summary: only cited sources; full: every source given to the agents";
 
-	AnalysisController(AnalysisOrchestrator orchestrator, EngineeringReportAssembler assembler) {
-		this.orchestrator = orchestrator;
-		this.assembler = assembler;
+	private final AnalysisService analyses;
+
+	AnalysisController(AnalysisService analyses) {
+		this.analyses = analyses;
 	}
 
 	@PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE,
-			produces = { MediaType.APPLICATION_JSON_VALUE, EngineeringReportMarkdown.MEDIA_TYPE })
-	@Operation(summary = "Analyse a feature brief (four agents, quality gate)",
+			produces = { MediaType.APPLICATION_JSON_VALUE, MarkdownReportRenderer.MEDIA_TYPE })
+	@Operation(summary = "Analyse a feature brief (four agents, quality gate) and store the result",
 			description = """
-					Runs Context Discovery, Business Analyst, Technical & QA and Quality Reviewer in sequence \
-					against the project's existing requirements in PostgreSQL and knowledge documents. \
-					Synchronous; each agent makes one LLM call, so a request can take minutes. The Quality \
-					Reviewer's findings are listed in qualityReview; they do not change the generated items. \
-					Java then runs the quality gate (deterministic checks plus review findings) and decides the \
-					status: REVISION_REQUIRED, NEEDS_CLARIFICATION or READY_FOR_REVIEW. Every status requires \
-					human review. A failed execution (AI call, rejected output, structurally invalid report) \
-					answers with problem details and executionStatus FAILED. The analysis id is returned in \
-					the body and the X-Analysis-Id header.
+					Stores the run (PENDING, then RUNNING) before the first LLM call, then runs Context \
+					Discovery, Business Analyst, Technical & QA and Quality Reviewer in sequence against the \
+					project's existing requirements in PostgreSQL and knowledge documents. Synchronous; each \
+					agent makes one LLM call, so a request can take minutes. Java then runs the quality gate \
+					(deterministic checks plus review findings) and decides the status: REVISION_REQUIRED, \
+					NEEDS_CLARIFICATION or READY_FOR_REVIEW. Every status requires human review. The report and \
+					the COMPLETED state are stored together; a failed execution (unknown project, AI call, \
+					rejected output, structurally invalid report) is stored as FAILED and answered with problem \
+					details. The Location header points to the stored run; the analysis id is also in the body \
+					and the X-Analysis-Id header.
 
 					Accept: application/json (default) returns the report as JSON, Accept: text/markdown as a \
 					readable document. With detail=summary (default) the source context lists only the sources \
 					the analysis cites; detail=full lists every source given to the agents.""")
-	@ApiResponse(responseCode = "200", description = "Engineering report with status decided by the quality gate",
+	@ApiResponse(responseCode = "201", description = "Engineering report with status decided by the quality gate",
 			content = { @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
 					schema = @Schema(implementation = EngineeringReport.class)),
-					@Content(mediaType = EngineeringReportMarkdown.MEDIA_TYPE, schema = @Schema(type = "string")) })
+					@Content(mediaType = MarkdownReportRenderer.MEDIA_TYPE, schema = @Schema(type = "string")) })
 	@ApiResponse(responseCode = "400", description = "Invalid request",
 			content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
 					schema = @Schema(implementation = ProblemDetail.class)))
-	@ApiResponse(responseCode = "404", description = "Unknown project or feature area",
+	@ApiResponse(responseCode = "404", description = "Unknown project or feature area (stored as FAILED)",
 			content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
 					schema = @Schema(implementation = ProblemDetail.class)))
-	@ApiResponse(responseCode = "502", description = "The AI service failed, its output was rejected or the report is structurally invalid",
+	@ApiResponse(responseCode = "502",
+			description = "The AI service failed, its output was rejected or the report is structurally invalid (stored as FAILED)",
 			content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
 					schema = @Schema(implementation = ProblemDetail.class)))
 	ResponseEntity<?> analyse(@io.swagger.v3.oas.annotations.parameters.RequestBody(
@@ -96,19 +104,73 @@ class AnalysisController {
 					schema = @Schema(implementation = CreateAnalysisRequest.class),
 					examples = @ExampleObject(name = "Loyalty programme (demo dataset)", value = DEMO_REQUEST))) @Valid
 	@RequestBody CreateAnalysisRequest body,
-			@Parameter(description = "summary: only cited sources; full: every source given to the agents",
-					schema = @Schema(allowableValues = { "summary", "full" })) @RequestParam(
-							defaultValue = "summary") String detail,
+			@Parameter(description = DETAIL_DESCRIPTION, schema = @Schema(allowableValues = { "summary", "full" }))
+			@RequestParam(defaultValue = "summary") String detail,
 			@Parameter(hidden = true) @RequestHeader(name = HttpHeaders.ACCEPT, required = false) @Nullable String accept) {
 		ReportDetail reportDetail = parseDetail(detail);
-		AnalysisResult result = orchestrator.analyse(body.toAnalysisRequest());
-		EngineeringReport report = assembler.assemble(result, reportDetail);
-		var response = ResponseEntity.ok().header(ANALYSIS_ID_HEADER, result.analysisId().toString());
+		EngineeringReport report = analyses.analyse(body.toAnalysisRequest()).withDetail(reportDetail);
+		var response = ResponseEntity.created(URI.create("/api/v1/analyses/" + report.analysisId()))
+			.header(ANALYSIS_ID_HEADER, report.analysisId().toString());
 		if (prefersMarkdown(accept)) {
-			return response.contentType(new MediaType(MARKDOWN, java.nio.charset.StandardCharsets.UTF_8))
-				.body(EngineeringReportMarkdown.render(report));
+			return response.contentType(MARKDOWN_UTF8).body(MarkdownReportRenderer.render(report));
 		}
 		return response.contentType(MediaType.APPLICATION_JSON).body(report);
+	}
+
+	@GetMapping(path = "/{analysisId}", produces = MediaType.APPLICATION_JSON_VALUE)
+	@Operation(summary = "Get a stored analysis run",
+			description = """
+					Request, execution status (PENDING, RUNNING, COMPLETED, FAILED), report status, model ids, \
+					prompt versions, stage metrics (duration, models, token counts when the provider reports \
+					them) and, for a failed run, the sanitized failure. Survives application restarts.""")
+	@ApiResponse(responseCode = "200", description = "The analysis run",
+			content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+					schema = @Schema(implementation = AnalysisRun.class)))
+	@ApiResponse(responseCode = "400", description = "The analysis id is not a UUID",
+			content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+					schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "404", description = "Unknown analysis id",
+			content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+					schema = @Schema(implementation = ProblemDetail.class)))
+	AnalysisRun run(@PathVariable UUID analysisId) {
+		return analyses.run(analysisId);
+	}
+
+	@GetMapping(path = "/{analysisId}/report", produces = MediaType.APPLICATION_JSON_VALUE)
+	@Operation(summary = "Get the stored engineering report (JSON, canonical)")
+	@ApiResponse(responseCode = "200", description = "The report",
+			content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+					schema = @Schema(implementation = EngineeringReport.class)))
+	@ApiResponse(responseCode = "404", description = "Unknown analysis id",
+			content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+					schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "409", description = "The analysis has no report: it failed or has not completed",
+			content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+					schema = @Schema(implementation = ProblemDetail.class)))
+	EngineeringReport report(@PathVariable UUID analysisId,
+			@Parameter(description = DETAIL_DESCRIPTION, schema = @Schema(allowableValues = { "summary", "full" }))
+			@RequestParam(defaultValue = "summary") String detail) {
+		return analyses.report(analysisId, parseDetail(detail));
+	}
+
+	@GetMapping(path = "/{analysisId}/report/markdown", produces = MarkdownReportRenderer.MEDIA_TYPE)
+	@Operation(summary = "Get the stored engineering report as Markdown",
+			description = "Rendered deterministically in Java from the stored JSON report, with anchors per item "
+					+ "and traceability links; no AI call.")
+	@ApiResponse(responseCode = "200", description = "The report as Markdown",
+			content = @Content(mediaType = MarkdownReportRenderer.MEDIA_TYPE, schema = @Schema(type = "string")))
+	@ApiResponse(responseCode = "404", description = "Unknown analysis id",
+			content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+					schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "409", description = "The analysis has no report: it failed or has not completed",
+			content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+					schema = @Schema(implementation = ProblemDetail.class)))
+	ResponseEntity<String> markdownReport(@PathVariable UUID analysisId,
+			@Parameter(description = DETAIL_DESCRIPTION, schema = @Schema(allowableValues = { "summary", "full" }))
+			@RequestParam(defaultValue = "summary") String detail) {
+		return ResponseEntity.ok()
+			.contentType(MARKDOWN_UTF8)
+			.body(MarkdownReportRenderer.render(analyses.report(analysisId, parseDetail(detail))));
 	}
 
 	/** Checked before the analysis, so a typo costs no LLM calls. */

@@ -6,6 +6,8 @@ import java.util.Map;
 import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisFailedException;
 import com.reqpilot.reqpilot_ai.analysis.ExecutionStatus;
+import com.reqpilot.reqpilot_ai.report.AnalysisNotFoundException;
+import com.reqpilot.reqpilot_ai.report.ReportNotAvailableException;
 import com.reqpilot.reqpilot_ai.report.ReportValidationFailedException;
 import com.reqpilot.reqpilot_ai.report.quality.ValidationIssue;
 import com.reqpilot.reqpilot_ai.requirement.RequirementNotFoundException;
@@ -31,7 +33,8 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
  * <ul>
  * <li>400: invalid body (Bean Validation, with the failing fields; domain preconditions) or
  * unreadable JSON;</li>
- * <li>404: unknown project or feature area;</li>
+ * <li>404: unknown project or feature area; unknown analysis id;</li>
+ * <li>409: the analysis exists but has no report (failed or not completed);</li>
  * <li>502: the LLM call failed, the model output was rejected by validation, or the assembled
  * report failed the structural checks of the quality gate;</li>
  * <li>500: anything else, without details.</li>
@@ -96,6 +99,22 @@ class AnalysisExceptionHandler extends ResponseEntityExceptionHandler {
 		log.warn("Analysis {} answered HTTP {} ({}): stage {} failed after {} completed stages", ex.getAnalysisId(),
 				problem.getStatus(), problem.getTitle(), ex.getFailedStage(), ex.getCompletedStages().size());
 		return ResponseEntity.status(problem.getStatus())
+			.header(AnalysisController.ANALYSIS_ID_HEADER, ex.getAnalysisId().toString())
+			.body(problem);
+	}
+
+	@ExceptionHandler(AnalysisNotFoundException.class)
+	ResponseEntity<ProblemDetail> handleUnknownAnalysis(AnalysisNotFoundException ex) {
+		return ResponseEntity.status(HttpStatus.NOT_FOUND)
+			.body(problem(HttpStatus.NOT_FOUND, "Analysis not found", ex.getMessage()));
+	}
+
+	@ExceptionHandler(ReportNotAvailableException.class)
+	ResponseEntity<ProblemDetail> handleReportNotAvailable(ReportNotAvailableException ex) {
+		ProblemDetail problem = problem(HttpStatus.CONFLICT, "Report not available", ex.getMessage());
+		problem.setProperty("analysisId", ex.getAnalysisId());
+		problem.setProperty("executionStatus", ex.getExecutionStatus());
+		return ResponseEntity.status(HttpStatus.CONFLICT)
 			.header(AnalysisController.ANALYSIS_ID_HEADER, ex.getAnalysisId().toString())
 			.body(problem);
 	}

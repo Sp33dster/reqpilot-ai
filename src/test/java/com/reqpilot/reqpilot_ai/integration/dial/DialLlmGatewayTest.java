@@ -4,15 +4,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmPrompt;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmResponseFormatException;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmUsage;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmUsageMeter;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.metadata.DefaultUsage;
+import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -31,6 +37,69 @@ class DialLlmGatewayTest {
 			return new ChatResponse(List.of(new Generation(new AssistantMessage(answer))));
 		};
 		return new DialLlmGateway(chatModel);
+	}
+
+	@Test
+	void reportsModelAndTokenUsageOfTheCall() {
+		ChatModel chatModel = prompt -> new ChatResponse(List.of(new Generation(new AssistantMessage("pong"))),
+				ChatResponseMetadata.builder().model("claude-sonnet-5-5-20261101").usage(new DefaultUsage(120, 30, 150)).build());
+
+		try (LlmUsageMeter.Scope scope = LlmUsageMeter.open()) {
+			new DialLlmGateway(chatModel).generateText(LlmPrompt.of("ping"));
+
+			assertThat(scope.usage()).isEqualTo(new LlmUsage(1, List.of("claude-sonnet-5-5-20261101"), 120L, 30L, 150L));
+		}
+	}
+
+	@Test
+	void reportsZeroTokensAsUnknown() {
+		ChatModel chatModel = prompt -> new ChatResponse(List.of(new Generation(new AssistantMessage("pong"))),
+				ChatResponseMetadata.builder().model("claude").usage(new DefaultUsage(null, null)).build());
+
+		try (LlmUsageMeter.Scope scope = LlmUsageMeter.open()) {
+			new DialLlmGateway(chatModel).generateText(LlmPrompt.of("ping"));
+
+			assertThat(scope.usage()).isEqualTo(new LlmUsage(1, List.of("claude"), null, null, null));
+		}
+	}
+
+	@Test
+	void reportsTheDeploymentAndUnknownTokensWhenTheProviderSendsNoUsage() {
+		try (LlmUsageMeter.Scope scope = LlmUsageMeter.open()) {
+			gatewayAnswering("pong").generateText(LlmPrompt.of("ping"));
+
+			assertThat(scope.usage()).isEqualTo(new LlmUsage(1, List.of("test-deployment"), null, null, null));
+		}
+	}
+
+	@Test
+	/** {@code Usage.getTotalTokens()} counts a missing part as 0 (DefaultUsage even stores 0). */
+	void neverTakesATotalThatCountsAMissingPartAsZero() {
+		ChatModel chatModel = prompt -> new ChatResponse(List.of(new Generation(new AssistantMessage("pong"))),
+				ChatResponseMetadata.builder().usage(new Usage() {
+
+					@Override
+					public Integer getPromptTokens() {
+						return 120;
+					}
+
+					@Override
+					public Integer getCompletionTokens() {
+						return null;
+					}
+
+					@Override
+					public Object getNativeUsage() {
+						return Map.of();
+					}
+
+				}).build());
+
+		try (LlmUsageMeter.Scope scope = LlmUsageMeter.open()) {
+			new DialLlmGateway(chatModel).generateText(LlmPrompt.of("ping"));
+
+			assertThat(scope.usage()).isEqualTo(new LlmUsage(1, List.of("test-deployment"), 120L, null, null));
+		}
 	}
 
 	@Test

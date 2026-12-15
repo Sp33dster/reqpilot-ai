@@ -5,6 +5,7 @@ import java.util.List;
 
 import com.reqpilot.reqpilot_ai.shared.llm.EmbeddingGateway;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmUsageMeter;
 
 import org.springframework.ai.embedding.EmbeddingModel;
 
@@ -69,6 +70,7 @@ class DialEmbeddingGateway implements EmbeddingGateway {
 		if (vectors.stream().anyMatch(vector -> vector == null || vector.length == 0)) {
 			throw new LlmGatewayException("Embedding response contains an empty vector");
 		}
+		LlmUsageMeter.recordEmbeddingCall(deployment);
 		return vectors;
 	}
 

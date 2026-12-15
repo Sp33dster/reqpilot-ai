@@ -7,6 +7,7 @@ import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmPrompt;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmResponseFormatException;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmUsageMeter;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +15,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.metadata.EmptyUsage;
+import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -110,7 +114,32 @@ class DialLlmGateway implements LlmGateway {
 			throw new LlmGatewayException("LLM returned an empty response");
 		}
 		log.info("DIAL chat call completed in {} ms ({} response chars)", elapsedMs(start), answer.length());
+		recordUsage(response);
 		return answer;
+	}
+
+	/**
+	 * Reports model id and token counts of a completed call. Usage metadata is optional: no usage,
+	 * an {@link EmptyUsage}, zero prompt tokens or other missing values are reported as unknown
+	 * ({@code null}), never as 0.
+	 */
+	private void recordUsage(ChatResponse response) {
+		ChatResponseMetadata metadata = response.getMetadata();
+		String model = metadata == null || metadata.getModel() == null || metadata.getModel().isBlank() ? deployment
+				: metadata.getModel();
+		Usage usage = metadata == null ? null : metadata.getUsage();
+		// A real call always uses prompt tokens: 0 means the provider sent no usage (DefaultUsage stores
+		// missing counts as 0), so it is reported as unknown.
+		if (usage == null || usage instanceof EmptyUsage || usage.getPromptTokens() == null
+				|| usage.getPromptTokens() == 0) {
+			LlmUsageMeter.recordChatCall(model, null, null, null);
+			return;
+		}
+		Integer prompt = usage.getPromptTokens();
+		Integer completion = usage.getCompletionTokens();
+		// Usage.getTotalTokens() counts a missing value as 0: only trust it when both parts are known
+		Integer total = prompt != null && completion != null ? usage.getTotalTokens() : null;
+		LlmUsageMeter.recordChatCall(model, prompt, completion, total);
 	}
 
 	private static long elapsedMs(long startNanos) {

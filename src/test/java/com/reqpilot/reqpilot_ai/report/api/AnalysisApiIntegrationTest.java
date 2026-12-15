@@ -23,7 +23,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.reqpilot.reqpilot_ai.TestcontainersConfiguration;
 import com.reqpilot.reqpilot_ai.agent.analyst.BusinessAnalystResponse;
@@ -38,11 +40,15 @@ import com.reqpilot.reqpilot_ai.agent.discovery.ContextDiscoveryResponse.Questio
 import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaResponse;
 import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaResponse.Scenario;
 import com.reqpilot.reqpilot_ai.agent.review.QualityReviewResponse;
+import com.reqpilot.reqpilot_ai.report.EngineeringReport;
+import com.reqpilot.reqpilot_ai.report.MarkdownReportRenderer;
 import com.reqpilot.reqpilot_ai.requirement.demo.DemoDatasetLoader;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.MDC;
+import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -51,6 +57,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -58,8 +65,8 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * {@code POST /api/v1/analyses} end to end: real schema and demo dataset in PostgreSQL, the four
- * real agents, mocked LLM answers. No external AI calls.
+ * The analyses API end to end: real schema and demo dataset in PostgreSQL, the four real agents,
+ * mocked LLM answers, stored runs and reports. No external AI calls.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
@@ -77,6 +84,12 @@ class AnalysisApiIntegrationTest {
 	@MockitoBean
 	private LlmGateway llmGateway;
 
+	@Autowired
+	private JdbcClient jdbc;
+
+	@Autowired
+	private JsonMapper json;
+
 	@BeforeEach
 	void loadDemoData() {
 		loader.load();
@@ -85,8 +98,14 @@ class AnalysisApiIntegrationTest {
 	@Test
 	void returnsAReportWithTheStatusDecidedByTheQualityGate() throws Exception {
 		AtomicBoolean transactionDuringLlmCall = new AtomicBoolean();
+		AtomicReference<String> storedStatusDuringLlmCall = new AtomicReference<>();
 		given(llmGateway.generateStructured(any(), eq(ContextDiscoveryResponse.class))).willAnswer(invocation -> {
 			transactionDuringLlmCall.compareAndSet(false, TransactionSynchronizationManager.isActualTransactionActive());
+			// the run was committed before the first LLM call (read in a new connection)
+			storedStatusDuringLlmCall.set(jdbc.sql("SELECT execution_status FROM analysis_runs WHERE id = :id")
+				.param("id", UUID.fromString(MDC.get("analysisId")))
+				.query(String.class)
+				.single());
 			return contextDiscoveryAnswer();
 		});
 		given(llmGateway.generateStructured(any(), eq(BusinessAnalystResponse.class)))
@@ -97,7 +116,7 @@ class AnalysisApiIntegrationTest {
 		MvcResult result = mvc
 			.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
 				.content(AnalysisController.DEMO_REQUEST))
-			.andExpect(status().isOk())
+			.andExpect(status().isCreated())
 			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
 			// QI-001 is a MAJOR artifact defect: revision required; blocked AC-002 is listed as well
 			.andExpect(jsonPath("$.executionStatus").value("COMPLETED"))
@@ -144,6 +163,119 @@ class AnalysisApiIntegrationTest {
 		assertThat(analysisId).isNotBlank();
 		assertThat(result.getResponse().getContentAsString()).contains("\"analysisId\":\"" + analysisId + "\"");
 		assertThat(transactionDuringLlmCall).isFalse();
+		assertThat(storedStatusDuringLlmCall).hasValue("RUNNING");
+		assertThat(result.getResponse().getHeader("Location")).isEqualTo("/api/v1/analyses/" + analysisId);
+	}
+
+	@Test
+	void storesTheRunAndServesTheSameReportAsJsonAndMarkdown() throws Exception {
+		stubSuccessfulAgents();
+		String posted = mvc
+			.perform(post("/api/v1/analyses?detail=full").contentType(MediaType.APPLICATION_JSON)
+				.content(AnalysisController.DEMO_REQUEST))
+			.andExpect(status().isCreated())
+			.andReturn()
+			.getResponse()
+			.getContentAsString(StandardCharsets.UTF_8);
+		String id = json.readTree(posted).get("analysisId").asString();
+
+		mvc.perform(get("/api/v1/analyses/{id}", id))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.analysisId").value(id))
+			.andExpect(jsonPath("$.projectId").value("ECOMMERCE"))
+			.andExpect(jsonPath("$.featureArea").value("LOYALTY"))
+			.andExpect(jsonPath("$.featureBrief", startsWith("Customers should be able")))
+			.andExpect(jsonPath("$.executionStatus").value("COMPLETED"))
+			.andExpect(jsonPath("$.reportStatus").value("REVISION_REQUIRED"))
+			.andExpect(jsonPath("$.promptVersions", contains("context-discovery/v2", "business-analyst/v2",
+					"technical-qa/v2", "quality-reviewer/v1")))
+			.andExpect(jsonPath("$.stages", hasSize(4)))
+			.andExpect(jsonPath("$.stages[0].usage.chatCalls").value(0))
+			.andExpect(jsonPath("$.failure").doesNotExist())
+			.andExpect(jsonPath("$.durationMs").isNumber())
+			.andExpect(jsonPath("$.completedAt").exists());
+		String stored = mvc.perform(get("/api/v1/analyses/{id}/report?detail=full", id))
+			.andExpect(status().isOk())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+			.andReturn()
+			.getResponse()
+			.getContentAsString(StandardCharsets.UTF_8);
+		assertThat(json.readTree(stored)).isEqualTo(json.readTree(posted));
+		mvc.perform(get("/api/v1/analyses/{id}/report", id))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.sourceContext.existingRequirements[*].id",
+					containsInAnyOrder("US-LOY-01", "US-LOY-03", "US-PAY-01-AC1")));
+
+		String markdown = mvc.perform(get("/api/v1/analyses/{id}/report/markdown?detail=full", id))
+			.andExpect(status().isOk())
+			.andExpect(content().contentTypeCompatibleWith("text/markdown"))
+			.andReturn()
+			.getResponse()
+			.getContentAsString(StandardCharsets.UTF_8);
+		EngineeringReport report = json.readValue(stored, EngineeringReport.class);
+		assertThat(markdown).isEqualTo(MarkdownReportRenderer.render(report))
+			.contains("`" + id + "`", "[TC-003](#tc-003)", "<a id=\"tc-003\"></a>TC-003 | [AC-002](#ac-002)");
+	}
+
+	@Test
+	void storesAFailedRunWithItsCompletedStagesAndNoReport() throws Exception {
+		given(llmGateway.generateStructured(any(), eq(ContextDiscoveryResponse.class)))
+			.willReturn(contextDiscoveryAnswer());
+		given(llmGateway.generateStructured(any(), eq(BusinessAnalystResponse.class)))
+			.willReturn(new BusinessAnalystResponse(null, List.of(), List.of(), List.of(), null, null));
+		String id = mvc
+			.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+				.content(AnalysisController.DEMO_REQUEST))
+			.andExpect(status().isBadGateway())
+			.andReturn()
+			.getResponse()
+			.getHeader(AnalysisController.ANALYSIS_ID_HEADER);
+
+		mvc.perform(get("/api/v1/analyses/{id}", id))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.executionStatus").value("FAILED"))
+			.andExpect(jsonPath("$.reportStatus").doesNotExist())
+			.andExpect(jsonPath("$.stages[*].stage", contains("CONTEXT_DISCOVERY")))
+			.andExpect(jsonPath("$.promptVersions", contains("context-discovery/v2")))
+			.andExpect(jsonPath("$.failure.failedStage").value("BUSINESS_ANALYSIS"))
+			.andExpect(jsonPath("$.failure.type").value("AI_OUTPUT_REJECTED"))
+			.andExpect(jsonPath("$.failure.violations", hasItem("businessRequirements is missing")));
+		mvc.perform(get("/api/v1/analyses/{id}/report", id))
+			.andExpect(status().isConflict())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.executionStatus").value("FAILED"));
+		mvc.perform(get("/api/v1/analyses/{id}/report/markdown", id)).andExpect(status().isConflict());
+	}
+
+	@Test
+	void storesARunForAnUnknownProjectAsFailed() throws Exception {
+		String id = mvc
+			.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"projectId\": \"UNKNOWN\", \"featureArea\": \"LOYALTY\", \"featureBrief\": \"Points.\"}"))
+			.andExpect(status().isNotFound())
+			.andReturn()
+			.getResponse()
+			.getHeader(AnalysisController.ANALYSIS_ID_HEADER);
+
+		mvc.perform(get("/api/v1/analyses/{id}", id))
+			.andExpect(jsonPath("$.executionStatus").value("FAILED"))
+			.andExpect(jsonPath("$.failure.type").value("PROJECT_NOT_FOUND"))
+			.andExpect(jsonPath("$.failure.failedStage").value("CONTEXT_DISCOVERY"))
+			.andExpect(jsonPath("$.stages", hasSize(0)));
+	}
+
+	@Test
+	void answersNotFoundForAnUnknownAnalysisAndBadRequestForAnInvalidId() throws Exception {
+		UUID unknown = UUID.randomUUID();
+		for (String path : List.of("/api/v1/analyses/{id}", "/api/v1/analyses/{id}/report",
+				"/api/v1/analyses/{id}/report/markdown")) {
+			mvc.perform(get(path, unknown))
+				.andExpect(status().isNotFound())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+				.andExpect(jsonPath("$.title").value("Analysis not found"));
+		}
+		mvc.perform(get("/api/v1/analyses/{id}", "not-a-uuid")).andExpect(status().isBadRequest());
+		verifyNoInteractions(llmGateway);
 	}
 
 	@Test
@@ -152,14 +284,14 @@ class AnalysisApiIntegrationTest {
 
 		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
 			.content(AnalysisController.DEMO_REQUEST))
-			.andExpect(status().isOk())
+			.andExpect(status().isCreated())
 			// cited by the fact, the gap and the assumption of the stubbed context discovery
 			.andExpect(jsonPath("$.sourceContext.existingRequirements[*].id",
 					containsInAnyOrder("US-LOY-01", "US-LOY-03", "US-PAY-01-AC1")))
 			.andExpect(jsonPath("$.sourceContext.sourcesGivenToAgents", greaterThan(3)));
 		mvc.perform(post("/api/v1/analyses?detail=FULL").contentType(MediaType.APPLICATION_JSON)
 			.content(AnalysisController.DEMO_REQUEST))
-			.andExpect(status().isOk())
+			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.sourceContext.existingRequirements", hasSize(greaterThan(3))));
 	}
 
@@ -171,16 +303,16 @@ class AnalysisApiIntegrationTest {
 			.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
 				.accept("text/markdown")
 				.content(AnalysisController.DEMO_REQUEST))
-			.andExpect(status().isOk())
+			.andExpect(status().isCreated())
 			.andExpect(content().contentTypeCompatibleWith("text/markdown"))
 			.andExpect(header().exists(AnalysisController.ANALYSIS_ID_HEADER))
 			.andReturn()
 			.getResponse()
 			.getContentAsString(StandardCharsets.UTF_8);
 
-		assertThat(markdown).startsWith("# Engineering report (REVISION_REQUIRED)")
-			.contains("## Requirements (generated)", "| AC-002 |", "**blocked by Q-1**", "## Open items",
-					"**Q-1** How many points");
+		assertThat(markdown).startsWith("# Engineering report: ECOMMERCE / LOYALTY")
+			.contains("**Status: REVISION_REQUIRED**", "## Acceptance Criteria", "<a id=\"ac-002\"></a>AC-002",
+					"**blocked** by [Q-1](#q-1)", "## Clarification Questions", "**Q-1** How many points");
 	}
 
 	@Test
@@ -207,7 +339,7 @@ class AnalysisApiIntegrationTest {
 
 		mvc.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
 			.content(AnalysisController.DEMO_REQUEST))
-			.andExpect(status().isOk())
+			.andExpect(status().isCreated())
 			// no semantic review: no artifact defect, but not ready for review either
 			.andExpect(jsonPath("$.status").value("NEEDS_CLARIFICATION"))
 			.andExpect(jsonPath("$.qualityGate.issues[*].category", hasItem("REVIEW_MISSING")))
@@ -292,6 +424,9 @@ class AnalysisApiIntegrationTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.info.title").value("ReqPilot AI API"))
 			.andExpect(jsonPath("$.paths['/api/v1/analyses'].post.summary").exists())
+			.andExpect(jsonPath("$.paths['/api/v1/analyses/{analysisId}'].get.summary").exists())
+			.andExpect(jsonPath("$.paths['/api/v1/analyses/{analysisId}/report'].get.summary").exists())
+			.andExpect(jsonPath("$.paths['/api/v1/analyses/{analysisId}/report/markdown'].get.summary").exists())
 			.andExpect(content().string(containsString("Loyalty programme (demo dataset)")));
 		mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
 	}

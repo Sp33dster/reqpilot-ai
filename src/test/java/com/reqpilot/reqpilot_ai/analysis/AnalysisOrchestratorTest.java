@@ -12,6 +12,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.reqpilot.reqpilot_ai.agent.Agent;
@@ -25,6 +26,8 @@ import com.reqpilot.reqpilot_ai.agent.qa.TechnicalQaFixtures;
 import com.reqpilot.reqpilot_ai.agent.review.QualityReviewFixtures;
 import com.reqpilot.reqpilot_ai.requirement.RequirementNotFoundException;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmUsage;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmUsageMeter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -75,6 +78,22 @@ class AnalysisOrchestratorTest {
 		assertThat(result.technicalSpecification()).isSameAs(technical);
 		assertThat(result.requirementSpecification()).isSameAs(SPECIFICATION);
 		assertThat(result.requirementContext()).isSameAs(CONTEXT);
+	}
+
+	@Test
+	void recordsTheModelUsageOfEachStageUnderTheGivenId() {
+		given(businessAnalyst.execute(CONTEXT)).willAnswer(invocation -> {
+			LlmUsageMeter.recordChatCall("claude", 1200, 300, 1500);
+			return SPECIFICATION;
+		});
+		UUID id = UUID.randomUUID();
+
+		AnalysisResult result = orchestrator.analyse(id, REQUEST);
+
+		assertThat(result.analysisId()).isEqualTo(id);
+		assertThat(result.stages()).extracting(StageExecution::usage)
+			.containsExactly(LlmUsage.NONE, new LlmUsage(1, List.of("claude"), 1200L, 300L, 1500L), LlmUsage.NONE,
+					LlmUsage.NONE);
 	}
 
 	@Test

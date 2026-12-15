@@ -2,7 +2,11 @@ package com.reqpilot.reqpilot_ai.report;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import com.reqpilot.reqpilot_ai.agent.Assumption;
 import com.reqpilot.reqpilot_ai.agent.BlockedCriterion;
@@ -42,6 +46,47 @@ public record EngineeringReport(UUID analysisId, ExecutionStatus executionStatus
 		SourceContext sourceContext, GeneratedRequirements generatedRequirements, TestSpecification testSpecification,
 		OpenItems openItems, Coverage coverage, Review qualityReview, QualityGate qualityGate,
 		RequirementsTraceabilityMatrix traceability) {
+
+	/** Version of this JSON structure, stored with every persisted report. */
+	public static final int SCHEMA_VERSION = 1;
+
+	/**
+	 * This report with the requested source context: {@link ReportDetail#FULL} unchanged,
+	 * {@link ReportDetail#SUMMARY} with only the existing requirements and other sources that the
+	 * report cites (facts, gaps, assumptions, questions, grounding, quality issues), so every id
+	 * still resolves. Generated content is never filtered. Computed from the report alone, so a
+	 * stored report can be served at either detail.
+	 */
+	public EngineeringReport withDetail(ReportDetail detail) {
+		if (detail == ReportDetail.FULL) {
+			return this;
+		}
+		Set<String> cited = citedSourceIds();
+		var sources = new SourceContext(sourceContext.project(), sourceContext.sourcesGivenToAgents(),
+				sourceContext.existingRequirements().stream().filter(source -> cited.contains(source.id())).toList(),
+				sourceContext.additionalSources().stream().filter(source -> cited.contains(source.id())).toList(),
+				sourceContext.confirmedFacts());
+		return new EngineeringReport(analysisId, executionStatus, status, statusNote, startedAt, finishedAt, request,
+				stages, sources, generatedRequirements, testSpecification, openItems, coverage, qualityReview,
+				qualityGate, traceability);
+	}
+
+	private Set<String> citedSourceIds() {
+		Stream<Grounding> groundings = Stream.of(generatedRequirements.businessRequirements().stream().map(BusinessRequirement::grounding),
+				generatedRequirements.userStories().stream().map(UserStory::grounding),
+				generatedRequirements.acceptanceCriteria().stream().map(AcceptanceCriterion::grounding),
+				generatedRequirements.scopeBoundaries().stream().map(ScopeBoundary::grounding))
+			.flatMap(Function.identity());
+		return Stream.of(sourceContext.confirmedFacts().stream().flatMap(fact -> fact.sources().stream()),
+				openItems.knowledgeGaps().stream().flatMap(gap -> gap.relatedSources().stream()),
+				openItems.assumptions().stream().flatMap(assumption -> assumption.basedOn().stream()),
+				openItems.clarificationQuestions().stream().flatMap(question -> question.relatedSources().stream()),
+				groundings.flatMap(grounding -> grounding.sources().stream()),
+				qualityReview.issues().stream().flatMap(issue -> issue.supportingSources().stream()))
+			.flatMap(Function.identity())
+			.map(SourceReference::sourceId)
+			.collect(Collectors.toSet());
+	}
 
 	/**
 	 * Quality of a completed report. {@code FAILED} is not a report status: it is an

@@ -49,7 +49,7 @@ class AnalysisApiLiveTest {
 		MvcResult result = mvc
 			.perform(post("/api/v1/analyses").contentType(MediaType.APPLICATION_JSON)
 				.content(AnalysisController.DEMO_REQUEST))
-			.andExpect(status().isOk())
+			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.executionStatus").value("COMPLETED"))
 			.andExpect(jsonPath("$.status").value(anyOf(is("READY_FOR_REVIEW"), is("NEEDS_CLARIFICATION"),
 					is("REVISION_REQUIRED"))))

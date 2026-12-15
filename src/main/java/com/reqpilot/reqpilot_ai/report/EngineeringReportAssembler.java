@@ -2,9 +2,7 @@ package com.reqpilot.reqpilot_ai.report;
 
 import java.util.List;
 import java.util.Set;
-import java.util.function.Function;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import com.reqpilot.reqpilot_ai.agent.BlockedCriterion;
 import com.reqpilot.reqpilot_ai.agent.ContextSource;
@@ -23,8 +21,6 @@ import com.reqpilot.reqpilot_ai.analysis.ReviewOutcome;
 import com.reqpilot.reqpilot_ai.report.EngineeringReport.ReportStatus;
 import com.reqpilot.reqpilot_ai.report.quality.ReportContent;
 import com.reqpilot.reqpilot_ai.report.quality.ReportQualityGate;
-import com.reqpilot.reqpilot_ai.shared.provenance.SourceReference;
-import org.jspecify.annotations.Nullable;
 
 import org.springframework.stereotype.Component;
 
@@ -42,6 +38,14 @@ public class EngineeringReportAssembler {
 	 * @throws ReportValidationFailedException if the report is structurally unusable
 	 */
 	public EngineeringReport assemble(AnalysisResult result, ReportDetail detail) {
+		return assemble(result).withDetail(detail);
+	}
+
+	/**
+	 * The complete report ({@link ReportDetail#FULL}): the canonical form that is persisted.
+	 * @throws ReportValidationFailedException if the report is structurally unusable
+	 */
+	public EngineeringReport assemble(AnalysisResult result) {
 		TechnicalSpecification technical = result.technicalSpecification();
 		RequirementSpecification specification = result.requirementSpecification();
 		RequirementContext context = result.requirementContext();
@@ -54,7 +58,7 @@ public class EngineeringReportAssembler {
 		var request = new EngineeringReport.Request(context.request().projectKey(),
 				context.request().featureAreaCode(), context.request().featureDescription());
 
-		EngineeringReport.SourceContext allSources = sourceContext(context, null);
+		EngineeringReport.SourceContext allSources = sourceContext(context);
 		EngineeringReport.GeneratedRequirements generated = generated(specification, technical);
 		EngineeringReport.TestSpecification tests = testSpecification(technical);
 		EngineeringReport.OpenItems openItems = openItems(technical);
@@ -67,24 +71,15 @@ public class EngineeringReportAssembler {
 		ReportStatus status = gate.resolution().reportStatus();
 		return new EngineeringReport(result.analysisId(), ExecutionStatus.COMPLETED, status, status.note(),
 				result.startedAt(), result.finishedAt(), request, stages,
-				detail == ReportDetail.FULL ? allSources
-						: sourceContext(context, citedSourceIds(technical, result.qualityReview())),
-				generated, tests, openItems, coverage(technical), review,
+				allSources, generated, tests, openItems, coverage(technical), review,
 				new EngineeringReport.QualityGate(gate.issues(), gate.unresolvedQuestions(), ReportQualityGate.NOTE),
 				gate.traceability());
 	}
 
-	/**
-	 * @param shownIds the sources to list; {@code null} lists all of them
-	 */
-	private static EngineeringReport.SourceContext sourceContext(RequirementContext context,
-			@Nullable Set<String> shownIds) {
+	private static EngineeringReport.SourceContext sourceContext(RequirementContext context) {
 		var project = new EngineeringReport.Project(context.project().projectKey(), context.project().projectName(),
 				context.project().featureAreaCode(), context.project().featureAreaName());
-		List<ContextSource> shown = context.sources()
-			.stream()
-			.filter(source -> shownIds == null || shownIds.contains(source.id()))
-			.toList();
+		List<ContextSource> shown = context.sources();
 		List<EngineeringReport.ExistingRequirement> existing = shown.stream()
 			.filter(EngineeringReportAssembler::isRequirement)
 			.map(EngineeringReportAssembler::existingRequirement)
@@ -96,27 +91,6 @@ public class EngineeringReportAssembler {
 			.toList();
 		return new EngineeringReport.SourceContext(project, context.sources().size(), existing, additional,
 				context.confirmedFacts());
-	}
-
-	/** Every source id referenced by a fact, gap, assumption, question, generated item or quality issue. */
-	private static Set<String> citedSourceIds(TechnicalSpecification technical, ReviewOutcome review) {
-		RequirementSpecification specification = technical.specification();
-		RequirementContext context = specification.context();
-		Stream<SourceReference> references = Stream.of(
-				context.confirmedFacts().stream().flatMap(fact -> fact.sources().stream()),
-				context.knowledgeGaps().stream().flatMap(gap -> gap.relatedSources().stream()),
-				specification.assumptions().stream().flatMap(assumption -> assumption.basedOn().stream()),
-				specification.clarificationQuestions().stream().flatMap(question -> question.relatedSources().stream()),
-				specification.businessRequirements().stream().flatMap(item -> item.grounding().sources().stream()),
-				specification.userStories().stream().flatMap(item -> item.grounding().sources().stream()),
-				specification.acceptanceCriteria().stream().flatMap(item -> item.grounding().sources().stream()),
-				specification.scopeBoundaries().stream().flatMap(item -> item.grounding().sources().stream()),
-				review.completed()
-					.stream()
-					.flatMap(completed -> completed.issues().stream())
-					.flatMap(issue -> issue.supportingSources().stream()))
-			.flatMap(Function.identity());
-		return references.map(SourceReference::sourceId).collect(Collectors.toSet());
 	}
 
 	private static boolean isRequirement(ContextSource source) {

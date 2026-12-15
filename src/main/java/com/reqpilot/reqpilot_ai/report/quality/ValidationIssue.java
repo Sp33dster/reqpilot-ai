@@ -5,6 +5,7 @@ import static com.reqpilot.reqpilot_ai.shared.DomainPreconditions.requireText;
 import java.util.List;
 import java.util.Objects;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
@@ -14,6 +15,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  *
  * @param artifactIds ids of the items concerned, in report order; may be empty (e.g. no criteria)
  */
+// category is derived from the code: written for clients, ignored when a stored report is read
+@JsonIgnoreProperties(value = "category", allowGetters = true)
 public record ValidationIssue(Code code, Origin origin, List<String> artifactIds, String message) {
 
 	public ValidationIssue {

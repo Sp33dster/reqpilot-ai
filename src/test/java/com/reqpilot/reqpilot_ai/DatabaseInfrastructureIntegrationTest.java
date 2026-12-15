@@ -32,7 +32,7 @@ class DatabaseInfrastructureIntegrationTest {
 			.query(String.class)
 			.list();
 
-		assertThat(appliedVersions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+		assertThat(appliedVersions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
 	}
 
 	@Test

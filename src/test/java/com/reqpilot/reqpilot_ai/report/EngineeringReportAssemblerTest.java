@@ -181,7 +181,7 @@ class EngineeringReportAssemblerTest {
 		});
 		assertThat(unreviewed.generatedRequirements()).isEqualTo(report.generatedRequirements());
 		assertThat(unreviewed.testSpecification()).isEqualTo(report.testSpecification());
-		assertThat(EngineeringReportMarkdown.render(unreviewed))
+		assertThat(MarkdownReportRenderer.render(unreviewed))
 			.contains("The quality review is unavailable: Quality Reviewer output rejected (1 violations)",
 					"- issues[0].affectedArtifactIds[0] is not a known id", "- Quality review: unavailable");
 	}

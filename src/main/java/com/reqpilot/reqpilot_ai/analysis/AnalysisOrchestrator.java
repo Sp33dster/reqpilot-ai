@@ -15,6 +15,8 @@ import com.reqpilot.reqpilot_ai.agent.RequirementSpecification;
 import com.reqpilot.reqpilot_ai.agent.TechnicalSpecification;
 import com.reqpilot.reqpilot_ai.requirement.RequirementNotFoundException;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGatewayException;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmUsage;
+import com.reqpilot.reqpilot_ai.shared.llm.LlmUsageMeter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -38,8 +40,9 @@ import org.springframework.stereotype.Service;
  * <p>Not transactional on purpose: the stages call remote LLMs, so no database transaction may be
  * open around them. Synchronous: no executor, no broker. The Quality Reviewer only reports: its
  * findings never trigger a correction loop and never change earlier results, and its failure
- * (rejected output, failed LLM call) does not fail the analysis. Persistence of runs
- * and steps is not implemented yet (P0.9).
+ * (rejected output, failed LLM call) does not fail the analysis. Runs are persisted by the
+ * caller ({@code report.AnalysisService}); the orchestrator itself has no database access. Model
+ * ids and optional token counts of each stage are collected with {@link LlmUsageMeter}.
  */
 @Service
 public class AnalysisOrchestrator {
@@ -70,7 +73,15 @@ public class AnalysisOrchestrator {
 	 * @throws AnalysisFailedException if a stage fails; later stages are not run
 	 */
 	public AnalysisResult analyse(AnalysisRequest request) {
-		var run = new Run(UUID.randomUUID());
+		return analyse(UUID.randomUUID(), request);
+	}
+
+	/**
+	 * Runs the workflow under an id chosen by the caller, e.g. of an already persisted run.
+	 * @throws AnalysisFailedException if a stage fails; later stages are not run
+	 */
+	public AnalysisResult analyse(UUID analysisId, AnalysisRequest request) {
+		var run = new Run(analysisId);
 		MDC.put(MDC_KEY, run.id.toString());
 		try {
 			log.info("Analysis started for project {} / {}", request.projectKey(), request.featureAreaCode());
@@ -106,15 +117,17 @@ public class AnalysisOrchestrator {
 		private <I, O> O stage(AnalysisStage stage, Agent<I, O> agent, I input, Function<O, String> promptVersion) {
 			long started = System.nanoTime();
 			O output;
-			try {
+			LlmUsage usage;
+			try (LlmUsageMeter.Scope meter = LlmUsageMeter.open()) {
 				output = agent.execute(input);
+				usage = meter.usage();
 			}
 			catch (RuntimeException ex) {
 				log.warn("Stage {} ({}) failed after {} ms: {}", stage, agent.name(), elapsedMs(started), describe(ex));
 				throw new AnalysisFailedException(id, stage, completed, ex);
 			}
 			long durationMs = elapsedMs(started);
-			completed.add(new StageExecution(stage, agent.name(), promptVersion.apply(output), durationMs));
+			completed.add(new StageExecution(stage, agent.name(), promptVersion.apply(output), durationMs, usage));
 			log.info("Stage {} ({}) completed in {} ms", stage, agent.name(), durationMs);
 			return output;
 		}
