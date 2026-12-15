@@ -43,8 +43,10 @@ import org.jspecify.annotations.Nullable;
  * link to it, so requirements, criteria, scenarios, questions and sources can be traced in both
  * directions. References to sources not shown (summary detail) stay plain text: no link is broken.
  *
- * <p>Generated and source texts are escaped ({@code <}, {@code |}, line breaks, link brackets), so
- * model output cannot break the layout or inject HTML into a Markdown viewer.
+ * <p>Generated and source texts are escaped ({@code &}, {@code <}, line breaks and the characters of
+ * links, images, code spans, emphasis and table cells), so model output cannot break the layout,
+ * inject HTML, or create clickable links or auto-loading images in a Markdown viewer. Bare URLs
+ * stay text, but some renderers (GitHub) still autolink them.
  */
 public final class MarkdownReportRenderer {
 
@@ -165,7 +167,7 @@ public final class MarkdownReportRenderer {
 			.featureBrief()
 			.strip()
 			.lines()
-			.forEach(line -> md.append("> ").append(escapeHtml(line).strip()).append('\n'));
+			.forEach(line -> md.append("> ").append(quotedLine(line)).append('\n'));
 		md.append('\n');
 	}
 
@@ -589,22 +591,59 @@ public final class MarkdownReportRenderer {
 		return String.format(Locale.ROOT, "%.1f s", millis / 1000.0);
 	}
 
-	private static String escapeHtml(String value) {
-		return value.replace("&", "&amp;").replace("<", "&lt;");
+	/**
+	 * Inline Markdown syntax: escaped brackets disable links, images and reference links (an image is
+	 * {@code ![...](...)}), plus code spans, emphasis, strikethrough and table cells.
+	 */
+	private static final String INLINE_SYNTAX = "\\`*_[]~|";
+
+	/** Characters that start a block (heading, list, quote, setext underline) at the start of a line. */
+	private static final String BLOCK_START = "#-+>=";
+
+	/**
+	 * Escapes untrusted text (model output, sources, brief) for inline Markdown: {@code &} and
+	 * {@code <} become entities (no HTML tag, autolink or entity), and the characters of every
+	 * inline construct get a backslash, so text such as {@code ![x](https://...)} or
+	 * {@code [click](https://...)} renders literally: no image is loaded, no link is clickable.
+	 */
+	private static String escapeInline(String value) {
+		StringBuilder escaped = new StringBuilder(value.length() + 16);
+		for (int i = 0; i < value.length(); i++) {
+			char c = value.charAt(i);
+			if (c == '&') {
+				escaped.append("&amp;");
+			}
+			else if (c == '<') {
+				escaped.append("&lt;");
+			}
+			else {
+				if (INLINE_SYNTAX.indexOf(c) >= 0) {
+					escaped.append('\\');
+				}
+				escaped.append(c);
+			}
+		}
+		return escaped.toString();
 	}
 
-	/** Inline text: one line; {@code <} and {@code &} escaped, so no HTML tag or entity can be injected. */
+	/** One line of a quoted block: inline syntax escaped and no block construct at its start. */
+	static String quotedLine(String line) {
+		String escaped = escapeInline(line.strip());
+		return !escaped.isEmpty() && BLOCK_START.indexOf(escaped.charAt(0)) >= 0 ? "\\" + escaped : escaped;
+	}
+
+	/** Inline text: one line, every inline Markdown construct and HTML escaped. */
 	static String text(String value) {
-		return escapeHtml(value).replaceAll("\\s*\\R\\s*", " ").strip();
+		return escapeInline(value.replaceAll("\\s*\\R\\s*", " ").strip());
 	}
 
-	/** Table cell text: like {@link #text} and pipes escaped. */
+	/** Table cell text: like {@link #text}; pipes are escaped there too. */
 	static String cell(String value) {
-		return text(value).replace("|", "\\|");
+		return text(value);
 	}
 
 	private static String linkText(String id) {
-		return cell(id).replace("[", "\\[").replace("]", "\\]");
+		return cell(id);
 	}
 
 }

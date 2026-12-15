@@ -109,6 +109,25 @@ class MarkdownReportRendererTest {
 	}
 
 	@Test
+	void rendersInjectedLinksImagesAndCodeAsPlainText() {
+		assertThat(MarkdownReportRenderer.text("![x](https://attacker.example/?d=1) [click](https://phish.example)"))
+			.isEqualTo("!\\[x\\](https://attacker.example/?d=1) \\[click\\](https://phish.example)");
+		assertThat(MarkdownReportRenderer.text("<https://attacker.example> `code` *bold* _em_ ~~del~~ a\\b"))
+			.isEqualTo("&lt;https://attacker.example> \\`code\\` \\*bold\\* \\_em\\_ \\~\\~del\\~\\~ a\\\\b");
+		assertThat(MarkdownReportRenderer.text("[ref]: https://attacker.example")).startsWith("\\[ref\\]:");
+	}
+
+	@Test
+	void quotesTheBriefWithoutLinksOrBlockSyntax() {
+		assertThat(MarkdownReportRenderer.quotedLine("# Not a heading")).isEqualTo("\\# Not a heading");
+		assertThat(MarkdownReportRenderer.quotedLine("  - not a list")).isEqualTo("\\- not a list");
+		assertThat(MarkdownReportRenderer.quotedLine("![img](https://attacker.example/x.png)"))
+			.isEqualTo("!\\[img\\](https://attacker.example/x.png)");
+		assertThat(MarkdownReportRenderer.quotedLine("Points for 1.5 % of the price.")).isEqualTo(
+				"Points for 1.5 % of the price.");
+	}
+
+	@Test
 	void keepsReferencesToSourcesThatAreNotShownAsPlainText() {
 		String summary = MarkdownReportRenderer.render(report.withDetail(ReportDetail.SUMMARY));
 
