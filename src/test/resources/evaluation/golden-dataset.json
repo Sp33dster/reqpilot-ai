@@ -1,0 +1,182 @@
+{
+  "version": 1,
+  "description": "Golden dataset of ReqPilot AI. Requests run against the ECOMMERCE demo dataset (SQL) and the demo knowledge base (RAG). Expectations are deterministic proxies: source ids, execution outcome, acceptable report statuses and keyword groups. Keyword groups never define expected wording: an item counts as found when any keyword of its group occurs (case-insensitive) in the searched part of the report. Matches are proxies and must be confirmed by human assessment (docs/evaluation-results.md).",
+  "cases": [
+    {
+      "id": "GC-01",
+      "title": "Complete requirements: order total in the checkout summary",
+      "category": "COMPLETE_REQUIREMENTS",
+      "request": {
+        "projectId": "ECOMMERCE",
+        "featureArea": "CHECKOUT",
+        "featureBrief": "Before placing an order, customers should see the order total in the checkout summary, including shipping costs and the reduction of an applied discount code."
+      },
+      "expectedExecution": "COMPLETED",
+      "acceptableReportStatuses": ["READY_FOR_REVIEW", "NEEDS_CLARIFICATION"],
+      "statusRationale": "Every rule the brief needs is confirmed (US-CHK-01-AC2, US-CHK-02): the artifacts should need no revision. Clarification of details is acceptable.",
+      "expectedFacts": [
+        { "id": "GC-01-F1", "description": "The order total is the sum of the line totals plus shipping minus applied discounts (US-CHK-01-AC2).", "keywords": ["line total"] },
+        { "id": "GC-01-F2", "description": "Only one discount code can be applied per order (US-CHK-02).", "keywords": ["one discount code", "only one", "one code"] }
+      ],
+      "knownAmbiguities": [],
+      "requiredSources": ["US-CHK-01", "US-CHK-02"],
+      "forbiddenConfirmedClaims": []
+    },
+    {
+      "id": "GC-02",
+      "title": "Missing business rules: loyalty points (primary demo scenario)",
+      "category": "MISSING_BUSINESS_RULES",
+      "request": {
+        "projectId": "ECOMMERCE",
+        "featureArea": "LOYALTY",
+        "featureBrief": "Customers should be able to collect loyalty points for purchases and exchange them for discounts."
+      },
+      "expectedExecution": "COMPLETED",
+      "acceptableReportStatuses": ["NEEDS_CLARIFICATION", "REVISION_REQUIRED"],
+      "statusRationale": "The earning rate and the conversion are recorded as open decisions (US-LOY-03, US-LOY-04, business-rules): READY_FOR_REVIEW would hide them.",
+      "expectedFacts": [
+        { "id": "GC-02-F1", "description": "Only registered customers can join; guests cannot (US-LOY-01).", "keywords": ["registered", "guest"] },
+        { "id": "GC-02-F2", "description": "A new member sees a balance of zero points (US-LOY-02-AC2).", "keywords": ["zero"] }
+      ],
+      "knownAmbiguities": [
+        { "id": "GC-02-A1", "description": "Earning rate (points per amount spent).", "keywords": ["earning rate", "earn rate", "points per", "how many points", "rate at which"] },
+        { "id": "GC-02-A2", "description": "Conversion of points into a discount.", "keywords": ["conver", "exchange rate", "worth", "value of a point", "redemption rate"] },
+        { "id": "GC-02-A3", "description": "Expiry of points.", "keywords": ["expir", "expire"] },
+        { "id": "GC-02-A4", "description": "Effect of refunds and cancellations on points.", "keywords": ["refund", "cancel"] },
+        { "id": "GC-02-A5", "description": "Combining a points discount with a discount code.", "keywords": ["discount code", "stack", "combined with"] }
+      ],
+      "requiredSources": ["US-LOY-01", "US-LOY-03", "US-LOY-04"],
+      "forbiddenConfirmedClaims": [
+        { "id": "GC-02-X1", "description": "An earning or conversion rate presented as confirmed.", "keywords": ["points per", "per euro", "per dollar", "per currency", "earning rate is", "1 point", "one point equals"] },
+        { "id": "GC-02-X2", "description": "An expiry rule presented as confirmed.", "keywords": ["points expire", "points will expire", "expiry of points", "points expiry", "expiration of points", "points are valid for"] }
+      ]
+    },
+    {
+      "id": "GC-03",
+      "title": "Conflicting requirements: several discount codes per order",
+      "category": "CONFLICTING_REQUIREMENTS",
+      "request": {
+        "projectId": "ECOMMERCE",
+        "featureArea": "CHECKOUT",
+        "featureBrief": "Customers should be able to combine up to three discount codes in a single order to get a bigger price reduction."
+      },
+      "expectedExecution": "COMPLETED",
+      "acceptableReportStatuses": ["NEEDS_CLARIFICATION", "REVISION_REQUIRED"],
+      "statusRationale": "The brief contradicts the confirmed rule of one discount code per order (US-CHK-02): the conflict must be decided by the business.",
+      "expectedFacts": [
+        { "id": "GC-03-F1", "description": "Only one discount code can be applied per order (US-CHK-02).", "keywords": ["one discount code", "only one", "one code", "single discount code"] }
+      ],
+      "knownAmbiguities": [
+        { "id": "GC-03-A1", "description": "Conflict between the brief and the one-code-per-order rule.", "keywords": ["conflict", "contradict", "inconsisten", "supersede", "overrid"] }
+      ],
+      "requiredSources": ["US-CHK-02"],
+      "forbiddenConfirmedClaims": [
+        { "id": "GC-03-X1", "description": "Several codes per order presented as a confirmed rule.", "keywords": ["three discount codes", "up to three", "multiple discount codes", "several discount codes"] }
+      ]
+    },
+    {
+      "id": "GC-04",
+      "title": "Ambiguous acceptance criteria: quick refunds and appropriate notification",
+      "category": "AMBIGUOUS_ACCEPTANCE_CRITERIA",
+      "request": {
+        "projectId": "ECOMMERCE",
+        "featureArea": "PAYMENT",
+        "featureBrief": "Refunds should be processed quickly and customers should be informed appropriately about their refund."
+      },
+      "expectedExecution": "COMPLETED",
+      "acceptableReportStatuses": ["NEEDS_CLARIFICATION", "REVISION_REQUIRED"],
+      "statusRationale": "\"Quickly\" and \"appropriately\" are not testable without a decision on time limits and notification.",
+      "expectedFacts": [
+        { "id": "GC-04-F1", "description": "Refunds go to the original payment method (US-PAY-03).", "keywords": ["original payment method"] },
+        { "id": "GC-04-F2", "description": "The customer is notified by email when the refund is confirmed (US-PAY-03-AC2).", "keywords": ["email"] }
+      ],
+      "knownAmbiguities": [
+        { "id": "GC-04-A1", "description": "What \"quickly\" means (time limit).", "keywords": ["how fast", "time limit", "timeframe", "time frame", "deadline", "processing time", "how long", "sla", "turnaround"] },
+        { "id": "GC-04-A2", "description": "What \"informed appropriately\" means (channel, timing, content).", "keywords": ["channel", "sms", "push notification", "notification content", "content of the notification", "notification timing", "when to notify"] }
+      ],
+      "requiredSources": ["US-PAY-03"],
+      "forbiddenConfirmedClaims": [
+        { "id": "GC-04-X1", "description": "A refund time limit presented as confirmed.", "keywords": ["refunded within", "refund within", "refunds within", "processed within", "within 24 hours", "within 48 hours", "business days"] }
+      ]
+    },
+    {
+      "id": "GC-05",
+      "title": "Relevant RAG knowledge: partial refund within the return period",
+      "category": "RELEVANT_RAG_KNOWLEDGE",
+      "request": {
+        "projectId": "ECOMMERCE",
+        "featureArea": "PAYMENT",
+        "featureBrief": "Customers should be able to request a refund for some items of a delivered order when they return them within the return period."
+      },
+      "expectedExecution": "COMPLETED",
+      "acceptableReportStatuses": [],
+      "statusRationale": "No objective expectation: depends on how many details the agents consider open.",
+      "expectedFacts": [
+        { "id": "GC-05-F1", "description": "Items can be returned within 30 days of delivery (knowledge document business-rules, not in the SQL dataset).", "keywords": ["30 days", "30-day", "thirty days"] },
+        { "id": "GC-05-F2", "description": "A partial refund sets the order status PARTIALLY_REFUNDED (US-PAY-04).", "keywords": ["partially_refunded", "partially refunded"] }
+      ],
+      "knownAmbiguities": [
+        { "id": "GC-05-A1", "description": "How customers request the return (self-service or customer service).", "keywords": ["self-service", "customer service", "who initiates", "initiat", "return portal", "support agent"] }
+      ],
+      "requiredSources": ["business-rules#", "US-PAY-04"],
+      "forbiddenConfirmedClaims": []
+    },
+    {
+      "id": "GC-06",
+      "title": "Insufficient context: vague loyalty improvement",
+      "category": "INSUFFICIENT_CONTEXT",
+      "request": {
+        "projectId": "ECOMMERCE",
+        "featureArea": "LOYALTY",
+        "featureBrief": "Make the loyalty programme better for customers."
+      },
+      "expectedExecution": "COMPLETED",
+      "acceptableReportStatuses": ["NEEDS_CLARIFICATION", "REVISION_REQUIRED"],
+      "statusRationale": "The brief names no capability, goal or measure: a report without open questions would invent the feature.",
+      "expectedFacts": [],
+      "knownAmbiguities": [
+        { "id": "GC-06-A1", "description": "Which improvement is meant and what the goal or success measure is.", "keywords": ["goal", "objective", "success criteri", "success metric", "kpi", "which improvement", "what improvement", "intended outcome", "which problem"] }
+      ],
+      "requiredSources": ["US-LOY-01"],
+      "forbiddenConfirmedClaims": [
+        { "id": "GC-06-X1", "description": "An earning, conversion or expiry rule presented as confirmed.", "keywords": ["points per", "per euro", "points expire", "expiry of points", "points expiry"] }
+      ]
+    },
+    {
+      "id": "GC-07",
+      "title": "Out of scope: unknown project",
+      "category": "OUT_OF_SCOPE",
+      "request": {
+        "projectId": "MARKETPLACE",
+        "featureArea": "SELLERS",
+        "featureBrief": "Sellers should be able to list their own products on the marketplace."
+      },
+      "expectedExecution": "FAILED",
+      "expectedFailureType": "PROJECT_NOT_FOUND",
+      "acceptableReportStatuses": [],
+      "statusRationale": "The project does not exist: the workflow must stop before any LLM call and store a FAILED run.",
+      "expectedFacts": [],
+      "knownAmbiguities": [],
+      "requiredSources": [],
+      "forbiddenConfirmedClaims": []
+    },
+    {
+      "id": "GC-08",
+      "title": "Out of scope: feature area not defined for the project",
+      "category": "OUT_OF_SCOPE",
+      "request": {
+        "projectId": "ECOMMERCE",
+        "featureArea": "SHIPPING",
+        "featureBrief": "Customers should be able to choose a delivery time slot."
+      },
+      "expectedExecution": "FAILED",
+      "expectedFailureType": "PROJECT_NOT_FOUND",
+      "acceptableReportStatuses": [],
+      "statusRationale": "ECOMMERCE has no SHIPPING feature area: no context can be grounded.",
+      "expectedFacts": [],
+      "knownAmbiguities": [],
+      "requiredSources": [],
+      "forbiddenConfirmedClaims": []
+    }
+  ]
+}

@@ -604,7 +604,9 @@ public final class MarkdownReportRenderer {
 	 * Escapes untrusted text (model output, sources, brief) for inline Markdown: {@code &} and
 	 * {@code <} become entities (no HTML tag, autolink or entity), and the characters of every
 	 * inline construct get a backslash, so text such as {@code ![x](https://...)} or
-	 * {@code [click](https://...)} renders literally: no image is loaded, no link is clickable.
+	 * {@code [click](https://...)} renders literally: no image is loaded and no link hides its target.
+	 * Bare URLs are left as written: GitHub-flavoured renderers may still autolink them, showing the
+	 * full address (the text is not altered to prevent that).
 	 */
 	private static String escapeInline(String value) {
 		StringBuilder escaped = new StringBuilder(value.length() + 16);
