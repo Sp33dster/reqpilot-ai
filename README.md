@@ -104,7 +104,7 @@ volume; unchanged documents are not embedded again).
 | What | Where |
 |---|---|
 | Swagger UI | <http://localhost:8080/swagger-ui.html> (OpenAPI: `/v3/api-docs`) |
-| Demo page | <http://localhost:8080/> |
+| Demo page (visual workflow, report, Markdown) | <http://localhost:8080/> |
 | Health / metrics | `/actuator/health`, `/actuator/metrics` (e.g. `reqpilot.analysis.stage`) |
 
 API: `POST /api/v1/analyses` (201 with the report and `Location`), `GET /api/v1/analyses/{id}` (run

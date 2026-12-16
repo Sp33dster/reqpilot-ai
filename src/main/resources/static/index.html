@@ -6,46 +6,115 @@
 <title>ReqPilot AI – Requirements analysis</title>
 <style>
   :root {
-    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #5d6677; --line: #e3e6eb;
-    --accent: #2f5bea; --accent-soft: #e8eefe;
+    --bg: #f4f6f9; --card: #fff; --text: #1d2330; --muted: #5d6677; --line: #e3e6eb;
+    --navy: #162036; --accent: #2f5bea; --accent-soft: #e8eefe;
     --ok: #1c7c4a; --ok-soft: #e3f4ea; --warn: #a15c00; --warn-soft: #fdf1dc;
     --bad: #b42335; --bad-soft: #fbe5e8; --info: #5b4bb7; --info-soft: #eeebfb;
+    --sql: #0f6f8f; --sql-soft: #e1f2f7; --rag: #7a3fb0; --rag-soft: #f1e8fa;
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
-  header { background: #162036; color: #fff; padding: 18px 32px; display: flex; align-items: baseline; gap: 16px; }
+  header { background: var(--navy); color: #fff; padding: 16px 32px; display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
   header h1 { margin: 0; font-size: 20px; }
   header span { color: #aab4c8; font-size: 14px; }
-  header a { margin-left: auto; color: #aab4c8; font-size: 13px; }
-  main { max-width: 1180px; margin: 0 auto; padding: 24px 32px 64px; }
+  header nav { margin-left: auto; display: flex; gap: 16px; }
+  header a { color: #aab4c8; font-size: 13px; }
+  main { max-width: 1240px; margin: 0 auto; padding: 22px 32px 64px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px 22px; margin-bottom: 18px; }
   h2 { font-size: 17px; margin: 0 0 12px; }
   h3 { font-size: 15px; margin: 18px 0 8px; }
   label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
   input, textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
-  textarea { min-height: 70px; resize: vertical; }
+  textarea { min-height: 64px; resize: vertical; }
+  .brief-grid { display: grid; grid-template-columns: 1fr 340px; gap: 26px; }
   .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 12px; }
-  .actions { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
+  .actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; flex-wrap: wrap; }
   button { font: inherit; font-weight: 600; border: 0; border-radius: 6px; padding: 9px 18px; cursor: pointer; background: var(--accent); color: #fff; }
   button.secondary { background: var(--accent-soft); color: var(--accent); }
+  button.link { background: none; color: var(--accent); padding: 2px 4px; font-weight: 600; }
   button:disabled { opacity: .55; cursor: wait; }
+  .open-box { border-left: 1px solid var(--line); padding-left: 24px; }
+  .open-row { display: flex; gap: 8px; }
+  .open-row input { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+  .recent { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+  .recent button { text-align: left; background: #f3f5f8; color: var(--text); font-weight: 400; font-size: 12.5px; padding: 5px 8px; }
   .muted { color: var(--muted); font-size: 13px; }
-  .progress { display: none; }
-  .progress.on { display: block; }
-  .stages { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
-  .stage { padding: 6px 12px; border-radius: 16px; background: var(--accent-soft); color: var(--accent); font-size: 13px; }
+  .hidden { display: none !important; }
+  .empty { color: var(--muted); font-style: italic; }
+
+  /* Workflow diagram */
+  .flow { display: grid; grid-template-columns: 170px 1fr 170px; gap: 14px; align-items: stretch; }
+  .flow-col { display: flex; flex-direction: column; gap: 10px; justify-content: center; }
+  .agents { display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; position: relative; padding: 4px 0; }
+  .node { border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fff; position: relative; min-height: 150px; transition: border-color .3s, background .3s; }
+  .agents .node:not(:last-child)::after { content: "➜"; position: absolute; right: -19px; top: 44%; color: #9aa3b2; font-size: 16px; }
+  .node .num { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; background: #eef0f3; color: var(--muted); font-size: 12px; font-weight: 700; align-items: center; justify-content: center; margin-right: 6px; }
+  .node .name { font-weight: 700; font-size: 14px; }
+  .node .role { font-size: 12.5px; color: var(--muted); margin: 4px 0 6px; }
+  .node .state { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+  .node .facts { font-size: 12.5px; margin-top: 6px; border-top: 1px dashed var(--line); padding-top: 6px; }
+  .node .facts div { display: flex; justify-content: space-between; gap: 6px; }
+  .node .facts b { font-variant-numeric: tabular-nums; }
+  .node.done { border-color: var(--ok); }
+  .node.done .num { background: var(--ok); color: #fff; }
+  .node.done .state { color: var(--ok); }
+  .node.failed { border-color: var(--bad); background: var(--bad-soft); }
+  .node.failed .num { background: var(--bad); color: #fff; }
+  .node.failed .state { color: var(--bad); }
+  .node.unavailable { border-color: var(--warn); background: var(--warn-soft); }
+  .node.unavailable .num { background: var(--warn); color: #fff; }
+  .node.unavailable .state { color: var(--warn); }
+  .node.skipped { opacity: .55; }
+  .agents.running .node { border-color: var(--accent); }
+  .agents.running .node .num { background: var(--accent); color: #fff; }
+  .agents.running::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; height: 3px; border-radius: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 40% 100%; background-repeat: no-repeat;
+    animation: sweep 1.6s linear infinite; }
+  @keyframes sweep { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+  .store { border-radius: 10px; padding: 10px 12px; font-size: 13px; border: 1.5px solid; }
+  .store b { display: block; font-size: 13.5px; }
+  .store .n { font-size: 22px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .store.sql { border-color: var(--sql); background: var(--sql-soft); color: var(--sql); }
+  .store.rag { border-color: var(--rag); background: var(--rag-soft); color: var(--rag); }
+  .store.gate { border-color: var(--navy); background: #eef1f7; color: var(--navy); }
+  .store.db { border-color: var(--muted); background: #f3f5f8; color: var(--text); }
+  .store small { color: inherit; opacity: .8; display: block; }
+  .flow-note { margin-top: 12px; display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
   .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--accent-soft); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; vertical-align: -2px; margin-right: 8px; }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Status */
+  .status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; align-items: start; }
+  .status-badge { display: inline-block; font-size: 22px; font-weight: 800; letter-spacing: .02em; padding: 6px 16px; border-radius: 8px; }
+  .status-badge.READY_FOR_REVIEW { background: var(--ok-soft); color: var(--ok); }
+  .status-badge.NEEDS_CLARIFICATION { background: var(--warn-soft); color: var(--warn); }
+  .status-badge.REVISION_REQUIRED, .status-badge.FAILED { background: var(--bad-soft); color: var(--bad); }
+  .ladder { list-style: none; margin: 0; padding: 0; }
+  .ladder li { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; align-items: center; padding: 7px 10px; border-radius: 6px; font-size: 13.5px; color: var(--muted); }
+  .ladder li .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); }
+  .ladder li.hit { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+  .ladder li.hit .dot { border-color: var(--accent); background: var(--accent); }
+  .ladder li.passed .dot { border-color: var(--ok); }
   .banner { border-left: 4px solid var(--warn); background: var(--warn-soft); padding: 10px 14px; border-radius: 6px; font-size: 14px; }
   .banner.error { border-color: var(--bad); background: var(--bad-soft); }
   .banner.ok { border-color: var(--ok); background: var(--ok-soft); }
-  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 16px; }
+  .banner.info { border-color: var(--accent); background: var(--accent-soft); }
+
+  /* Demo steps */
+  .steps { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 8px 0 10px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .steps button { background: #fff; color: var(--text); border: 1px solid var(--line); font-weight: 500; font-size: 12.5px; padding: 4px 10px; border-radius: 14px; }
+  .steps button b { color: var(--accent); margin-right: 4px; }
+  .steps button.seen { background: var(--accent-soft); border-color: var(--accent-soft); }
+  .flash { animation: flash 1.4s ease-out; }
+  @keyframes flash { 0% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+
+  /* Report */
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 4px; }
   .kpi { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
   .kpi b { display: block; font-size: 24px; line-height: 1.2; }
   .kpi span { font-size: 13px; color: var(--muted); }
   .coverage-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--line); margin-top: 8px; }
   .coverage-bar div { height: 100%; }
-  .meta { display: flex; gap: 22px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 12px; }
   .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 0 0 18px; flex-wrap: wrap; }
   .tab { background: none; color: var(--muted); border-radius: 6px 6px 0 0; padding: 9px 14px; font-weight: 600; }
   .tab.active { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
@@ -60,12 +129,15 @@
   .chip.warn { background: var(--warn-soft); color: var(--warn); }
   .chip.bad { background: var(--bad-soft); color: var(--bad); }
   .chip.info { background: var(--info-soft); color: var(--info); }
+  .chip.sql { background: var(--sql-soft); color: var(--sql); }
+  .chip.rag { background: var(--rag-soft); color: var(--rag); }
   .chip.plain { background: #eef0f3; color: var(--muted); }
   .ref { font-family: ui-monospace, Consolas, monospace; font-size: 12px; background: #eef0f3; border-radius: 4px; padding: 0 5px; margin-right: 4px; cursor: help; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
   th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
   td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
   tr:last-child td { border-bottom: 0; }
+  tr.dim td { opacity: .55; }
   .gwt { font-size: 13.5px; }
   .gwt b { color: var(--muted); font-weight: 600; margin-right: 4px; }
   .item { padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -74,49 +146,84 @@
   .refs { margin-top: 4px; }
   .excerpt { font-style: italic; color: var(--muted); font-size: 13.5px; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
-  .hidden { display: none; }
-  .empty { color: var(--muted); font-style: italic; }
-  @media (max-width: 800px) { .form-row, .grid2 { grid-template-columns: 1fr; } main { padding: 16px; } }
+  .source-head { display: flex; align-items: center; gap: 10px; margin: 18px 0 8px; }
+  .source-head h3 { margin: 0; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  pre.md { background: #0f1626; color: #dfe6f3; padding: 16px 18px; border-radius: 8px; overflow: auto; max-height: 640px; font: 12.5px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+  @media (max-width: 960px) {
+    .brief-grid, .status-grid, .flow, .grid2, .form-row { grid-template-columns: 1fr; }
+    .agents { grid-template-columns: 1fr 1fr; }
+    .agents .node::after { display: none; }
+    .open-box { border-left: 0; padding-left: 0; }
+    main { padding: 16px; }
+  }
 </style>
 </head>
 <body>
 <header>
   <h1>ReqPilot AI</h1>
   <span>From a feature brief to grounded requirements, tests and open questions</span>
-  <a href="/swagger-ui.html">API (Swagger UI)</a>
+  <nav>
+    <a href="/swagger-ui.html" target="_blank" rel="noopener">Swagger UI</a>
+    <a href="/v3/api-docs" target="_blank" rel="noopener">OpenAPI</a>
+    <a href="/actuator/health" target="_blank" rel="noopener">Health</a>
+  </nav>
 </header>
 <main>
-  <section class="card">
-    <h2>Feature brief</h2>
-    <form id="form">
-      <div class="form-row">
-        <div><label for="projectId">Project</label><input id="projectId" value="ECOMMERCE" required></div>
-        <div><label for="featureArea">Feature area</label><input id="featureArea" value="LOYALTY" required></div>
+  <section class="card" id="sec-request">
+    <div class="brief-grid">
+      <div>
+        <h2>1 · Feature brief</h2>
+        <form id="form">
+          <div class="form-row">
+            <div><label for="projectId">Project</label><input id="projectId" value="ECOMMERCE" required></div>
+            <div><label for="featureArea">Feature area</label><input id="featureArea" value="LOYALTY" required></div>
+          </div>
+          <label for="featureBrief">Brief (as written by the business)</label>
+          <textarea id="featureBrief" required>Customers should be able to collect loyalty points for purchases and exchange them for discounts.</textarea>
+          <div class="actions">
+            <button id="run" type="submit">Analyse</button>
+            <span class="muted" id="request-line">POST /api/v1/analyses · four real LLM calls, usually a few minutes</span>
+          </div>
+        </form>
       </div>
-      <label for="featureBrief">Brief (as written by the business)</label>
-      <textarea id="featureBrief" required>Customers should be able to collect loyalty points for purchases and exchange them for discounts.</textarea>
-      <div class="actions">
-        <button id="run" type="submit">Analyse</button>
-        <button id="download" type="button" class="secondary hidden">Download JSON</button>
-        <span class="muted">Four agents run in sequence against the project's requirements in PostgreSQL. This takes a few minutes.</span>
+      <div class="open-box">
+        <h2>Open a stored analysis</h2>
+        <div class="open-row">
+          <input id="openId" placeholder="analysis id (UUID)" aria-label="Analysis id">
+          <button id="open" type="button" class="secondary">Open</button>
+        </div>
+        <p class="muted">For example the warm-up run. Reads the stored run and report; no LLM call.</p>
+        <div class="recent" id="recent"></div>
       </div>
-    </form>
-    <div id="progress" class="progress">
-      <p><span class="spinner"></span><b>Analysing…</b> <span id="elapsed" class="muted">0:00</span></p>
-      <div class="stages">
-        <span class="stage">1 · Context Discovery: facts, gaps from existing requirements</span>
-        <span class="stage">2 · Business Analyst: requirements, stories, criteria</span>
-        <span class="stage">3 · Technical &amp; QA: test scenarios, risks</span>
-        <span class="stage">4 · Quality Reviewer: issues, unresolved questions</span>
+    </div>
+  </section>
+
+  <section class="card" id="sec-flow">
+    <h2>Workflow <span class="muted" id="flow-caption">– Java runs four agents in a fixed order; PostgreSQL is the source of truth</span></h2>
+    <div class="flow">
+      <div class="flow-col">
+        <div class="store sql" id="in-sql"><b>PostgreSQL · SQL</b><span class="n">–</span><small>existing stories and acceptance criteria</small></div>
+        <div class="store rag" id="in-rag"><b>pgvector · RAG</b><span class="n">–</span><small>knowledge document chunks</small></div>
       </div>
+      <div class="agents" id="agents"></div>
+      <div class="flow-col">
+        <div class="store gate" id="out-gate"><b>Java quality gate</b><span class="n">–</span><small>deterministic checks, decides the status</small></div>
+        <div class="store db" id="out-db"><b>Stored report</b><span class="n">–</span><small>JSON (canonical) and Markdown</small></div>
+      </div>
+    </div>
+    <div class="flow-note">
+      <span id="flow-state" class="muted" aria-live="polite">Ready. Enter a brief and press Analyse.</span>
     </div>
   </section>
 
   <section id="error" class="card hidden"></section>
 
   <div id="report" class="hidden">
-    <section class="card" id="overview"></section>
-    <section class="card">
+    <nav class="steps" id="steps" aria-label="Demo steps"></nav>
+    <section class="card" id="sec-status"></section>
+    <section class="card" id="sec-kpis"></section>
+    <section class="card" id="sec-tabs">
       <nav class="tabs" id="tabs"></nav>
       <div id="panels"></div>
     </section>
@@ -140,74 +247,320 @@ function el(tag, props, ...children) {
   }
   return node;
 }
+const $ = id => document.getElementById(id);
 const chip = (text, kind) => el('span', { class: 'chip ' + kind }, text);
 const ids = list => (list || []).join(', ');
 const seconds = ms => (ms / 1000).toFixed(1) + ' s';
+const words = s => String(s).replaceAll('_', ' ').toLowerCase();
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FULL = '?detail=full';
 
-let lastReport = null;
+const AGENTS = [
+  { stage: 'CONTEXT_DISCOVERY', name: 'Context Discovery', role: 'Reads SQL requirements and RAG chunks: confirmed facts, gaps, assumptions, questions' },
+  { stage: 'BUSINESS_ANALYSIS', name: 'Business Analyst', role: 'Business requirements, user stories, acceptance criteria' },
+  { stage: 'TECHNICAL_QA', name: 'Technical & QA', role: 'Given-When-Then test scenarios, blocked criteria, risks' },
+  { stage: 'QUALITY_REVIEW', name: 'Quality Reviewer', role: 'Advisory review: issues by id, never changes the artifacts' }
+];
+
+let current = null;  // { report, run, citedIds }
 let sourceIndex = {};
+let timer = null;
 
-document.getElementById('form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const run = document.getElementById('run');
-  const progress = document.getElementById('progress');
-  const elapsed = document.getElementById('elapsed');
-  document.getElementById('error').classList.add('hidden');
-  document.getElementById('report').classList.add('hidden');
-  document.getElementById('download').classList.add('hidden');
-  run.disabled = true;
-  progress.classList.add('on');
+// ---------- Workflow diagram ----------
+
+function drawAgents(states) {
+  $('agents').replaceChildren(...AGENTS.map((a, i) => {
+    const s = states[a.stage] || { state: 'idle' };
+    return el('div', { class: 'node ' + s.state, id: 'agent-' + a.stage },
+      el('div', {}, el('span', { class: 'num' }, i + 1), el('span', { class: 'name' }, a.name)),
+      el('div', { class: 'role' }, a.role),
+      el('div', { class: 'state' }, s.label || ''),
+      s.details ? el('div', { class: 'muted' }, s.details) : null,
+      s.facts ? el('div', { class: 'facts' }, s.facts.map(([label, value]) => el('div', {}, el('span', {}, label), el('b', {}, value)))) : null);
+  }));
+}
+
+// The caption written in the HTML is the default: restored whenever a box is set without one.
+for (const box of document.querySelectorAll('.store')) box.dataset.caption = box.querySelector('small').textContent;
+
+function setStore(id, value, small) {
+  const box = $(id);
+  box.querySelector('.n').textContent = value;
+  box.querySelector('small').textContent = small || box.dataset.caption;
+}
+
+function resetFlow(message) {
+  stopRunning();
+  drawAgents({});
+  setStore('in-sql', '–'); setStore('in-rag', '–'); setStore('out-gate', '–'); setStore('out-db', '–');
+  $('flow-state').textContent = message;
+}
+
+function startRunning() {
+  resetFlow('');
+  drawAgents(Object.fromEntries(AGENTS.map(a => [a.stage, { state: 'pending', label: 'in sequence' }])));
+  $('agents').classList.add('running');
   const start = Date.now();
-  const timer = setInterval(() => {
+  const tick = () => {
     const s = Math.floor((Date.now() - start) / 1000);
-    elapsed.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
-  }, 500);
+    $('flow-state').replaceChildren(el('span', { class: 'spinner' }),
+      el('b', {}, 'Analysing… ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')),
+      ' The API answers when all four agents are done; per-agent times, models and tokens appear then.');
+  };
+  tick();
+  timer = setInterval(tick, 500);
+}
+
+function stopRunning() {
+  clearInterval(timer);
+  timer = null;
+  $('agents').classList.remove('running');
+}
+
+function tokens(usage) {
+  if (!usage || !usage.chatCalls) return null;
+  return usage.totalTokens === null || usage.totalTokens === undefined ? 'not reported' : usage.totalTokens.toLocaleString('en') + ' tokens';
+}
+
+function showRunOnFlow(run, report) {
+  const stages = Object.fromEntries((run.stages || []).map(s => [s.stage, s]));
+  const failedStage = run.failure ? run.failure.failedStage : null;
+  const states = {};
+  let failedSeen = false;
+  for (const a of AGENTS) {
+    const s = stages[a.stage];
+    if (s) {
+      states[a.stage] = { state: 'done', label: '✓ ' + seconds(s.durationMs),
+        details: [s.promptVersion, (s.usage.models || []).join(', '), tokens(s.usage)].filter(Boolean).join(' · ') };
+    } else if (a.stage === 'QUALITY_REVIEW' && report && report.qualityReview.status !== 'COMPLETED') {
+      states[a.stage] = { state: 'unavailable', label: 'unavailable (advisory)', details: report.qualityReview.unavailableReason };
+    } else if (a.stage === failedStage) {
+      states[a.stage] = { state: 'failed', label: '✗ ' + words(run.failure.type) };
+      failedSeen = true;
+    } else if (run.executionStatus === 'FAILED') {
+      states[a.stage] = { state: 'skipped', label: failedSeen || failedStage ? 'not run' : '–' };
+    } else {
+      states[a.stage] = { state: 'pending', label: words(run.executionStatus) };
+    }
+  }
+  if (report) {
+    const sc = report.sourceContext, g = report.generatedRequirements, t = report.testSpecification, o = report.openItems;
+    const add = (stage, facts) => { if (states[stage]) states[stage].facts = facts; };
+    add('CONTEXT_DISCOVERY', [['confirmed facts', sc.confirmedFacts.length], ['knowledge gaps', o.knowledgeGaps.length]]);
+    add('BUSINESS_ANALYSIS', [['business requirements', g.businessRequirements.length], ['user stories', g.userStories.length], ['acceptance criteria', g.acceptanceCriteria.length]]);
+    add('TECHNICAL_QA', [['test scenarios', t.testScenarios.length], ['blocked criteria', o.blockedCriteria.length], ['technical risks', t.technicalRisks.length]]);
+    if (report.qualityReview.status === 'COMPLETED') {
+      add('QUALITY_REVIEW', [['review issues', report.qualityReview.summary.issues], ['review questions', report.qualityReview.unresolvedQuestions.length]]);
+    }
+    const sql = sc.existingRequirements.length;
+    const rag = sc.additionalSources.filter(s => s.type === 'DOCUMENT_CHUNK').length;
+    setStore('in-sql', sql, sql + ' stories and criteria given to the agents');
+    setStore('in-rag', rag, rag ? 'most similar knowledge chunks' : 'no chunks (knowledge base not ingested?)');
+    setStore('out-gate', report.qualityGate.issues.length + ' issues', words(report.status));
+  }
+  drawAgents(states);
+  setStore('out-db', run.executionStatus === 'COMPLETED' ? '✓' : words(run.executionStatus),
+    'run ' + run.analysisId.slice(0, 8) + '… · ' + (run.durationMs === null || run.durationMs === undefined ? '' : 'total ' + seconds(run.durationMs)));
+  const total = (run.stages || []).reduce((sum, s) => sum + (s.usage.totalTokens || 0), 0);
+  const unknown = (run.stages || []).some(s => s.usage.chatCalls && (s.usage.totalTokens === null || s.usage.totalTokens === undefined));
+  $('flow-state').textContent = 'Analysis ' + run.analysisId + ' · ' + words(run.executionStatus)
+    + (run.durationMs ? ' in ' + seconds(run.durationMs) : '')
+    + ((run.stages || []).length ? ' · ' + (unknown ? 'tokens not reported by the provider' : total.toLocaleString('en') + ' tokens reported') : '')
+    + ((run.modelIds || []).length ? ' · ' + run.modelIds.join(', ') : '');
+}
+
+// ---------- API ----------
+
+async function getJson(url) {
+  const response = await fetch(url, { headers: { 'Accept': 'application/json' } });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw { status: response.status, problem: body };
+  return body;
+}
+
+function citedIdsOf(summaryReport) {
+  const s = summaryReport.sourceContext;
+  return new Set([...s.existingRequirements.map(r => r.id), ...s.additionalSources.map(r => r.id)]);
+}
+
+async function loadAnalysis(id) {
+  const run = await getJson('/api/v1/analyses/' + id);
+  if (run.executionStatus !== 'COMPLETED') return { run, report: null, citedIds: new Set() };
+  const [report, summary] = await Promise.all([
+    getJson('/api/v1/analyses/' + id + '/report' + FULL),
+    getJson('/api/v1/analyses/' + id + '/report')]);
+  return { run, report, citedIds: citedIdsOf(summary) };
+}
+
+// While an analysis runs, nothing else may be opened: the running view and its result belong together.
+let busy = false;
+// Only the answer to the latest request is shown; an older one that arrives later is dropped.
+let latestRequest = 0;
+
+function setBusy(value) {
+  busy = value;
+  for (const control of [$('run'), $('open'), $('openId'), ...$('recent').querySelectorAll('button')]) control.disabled = value;
+}
+
+$('form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (busy) return;
+  hideResults();
+  setBusy(true);
+  latestRequest++;
+  startRunning();
+  let analysisId = null;
   try {
-    const response = await fetch('/api/v1/analyses', {
+    const response = await fetch('/api/v1/analyses' + FULL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       body: JSON.stringify({
-        projectId: document.getElementById('projectId').value.trim(),
-        featureArea: document.getElementById('featureArea').value.trim(),
-        featureBrief: document.getElementById('featureBrief').value
+        projectId: $('projectId').value.trim(),
+        featureArea: $('featureArea').value.trim(),
+        featureBrief: $('featureBrief').value
       })
     });
     const body = await response.json().catch(() => null);
+    stopRunning();
     if (!response.ok || !body) {
+      analysisId = body && body.analysisId;
       showError(response.status, body);
+      if (analysisId) await showStored(analysisId, false);
+      else resetFlow('The analysis was not started or no run was stored.');
     } else {
-      lastReport = body;
-      renderReport(body);
+      analysisId = body.analysisId;
+      await showStored(analysisId, true);
     }
   } catch (e) {
+    stopRunning();
+    resetFlow('');
     showError(0, { title: 'The application is not reachable', detail: String(e) });
   } finally {
-    clearInterval(timer);
-    run.disabled = false;
-    progress.classList.remove('on');
+    setBusy(false);
   }
 });
 
-document.getElementById('download').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify(lastReport, null, 2)], { type: 'application/json' });
-  const link = el('a', { href: URL.createObjectURL(blob), download: 'engineering-report-' + lastReport.analysisId + '.json' });
-  link.click();
-  URL.revokeObjectURL(link.href);
+$('open').addEventListener('click', () => openById($('openId').value.trim()));
+$('openId').addEventListener('keydown', e => { if (e.key === 'Enter') openById($('openId').value.trim()); });
+window.addEventListener('hashchange', () => {
+  const id = idFromHash();
+  if (id && (!current || current.run.analysisId !== id)) { $('openId').value = id; openById(id); }
 });
 
+function idFromHash() {
+  const match = /analysis=([0-9a-f-]{36})/i.exec(location.hash);
+  return match ? match[1] : null;
+}
+
+async function openById(id) {
+  if (busy) return;
+  if (!UUID.test(id)) { showError(0, { title: 'Not an analysis id', detail: 'Enter the UUID of a stored analysis.' }); return; }
+  hideResults();
+  latestRequest++;
+  resetFlow('Loading analysis ' + id + '…');
+  await showStored(id, true);
+}
+
+async function showStored(id, reportErrors) {
+  const request = latestRequest;
+  try {
+    const loaded = await loadAnalysis(id);
+    if (request !== latestRequest) return;
+    current = loaded;
+    remember(loaded.run);
+    location.hash = 'analysis=' + id;
+    showRunOnFlow(loaded.run, loaded.report);
+    if (loaded.report) renderReport(loaded.report);
+    else if (reportErrors) showRunFailure(loaded.run);
+  } catch (e) {
+    if (request !== latestRequest) return;
+    if (reportErrors) showError(e.status || 0, e.problem || { title: 'Could not load the analysis', detail: String(e) });
+    resetFlow('');
+  }
+}
+
+function hideResults() {
+  $('error').classList.add('hidden');
+  $('report').classList.add('hidden');
+}
+
+function showRunFailure(run) {
+  if (run.executionStatus !== 'FAILED') {
+    showError(0, { title: 'Analysis ' + words(run.executionStatus), detail: 'The run has not finished yet. Open it again in a moment.' });
+    return;
+  }
+  const f = run.failure || {};
+  showError(0, { title: 'Stored run failed: ' + words(f.type || 'unknown'), detail: f.message, failedStage: f.failedStage,
+    completedStages: run.stages, violations: f.violations && f.violations.length ? f.violations : null, analysisId: run.analysisId });
+}
+
 function showError(status, problem) {
-  const box = document.getElementById('error');
   problem = problem || {};
-  box.replaceChildren(
+  $('error').replaceChildren(
     el('div', { class: 'banner error' },
       el('b', {}, (status ? 'HTTP ' + status + ' · ' : '') + (problem.title || 'Analysis failed')),
       el('div', {}, problem.detail || ''),
+      problem.retryable === true ? el('div', { class: 'muted' }, 'Temporary failure: trying again later may succeed.') : null,
       problem.failedStage ? el('div', { class: 'muted' }, 'Failed stage: ' + problem.failedStage
         + ' · completed: ' + ((problem.completedStages || []).map(s => s.stage).join(', ') || 'none')) : null,
-      problem.analysisId ? el('div', { class: 'muted' }, 'Analysis id (see the application log): ' + problem.analysisId) : null,
+      problem.analysisId ? el('div', { class: 'muted' }, 'Analysis id: ' + problem.analysisId) : null,
       problem.violations ? el('ul', {}, problem.violations.map(v => el('li', {}, v))) : null,
       problem.errors ? el('ul', {}, problem.errors.map(e => el('li', {}, e.field + ': ' + e.message))) : null));
-  box.classList.remove('hidden');
+  $('error').classList.remove('hidden');
+}
+
+// ---------- Recent analyses (this browser only) ----------
+
+function remember(run) {
+  const list = JSON.parse(localStorage.getItem('reqpilot.recent') || '[]').filter(r => r.id !== run.analysisId);
+  list.unshift({ id: run.analysisId, label: run.featureArea + ' · ' + words(run.reportStatus || run.executionStatus), at: new Date().toISOString() });
+  localStorage.setItem('reqpilot.recent', JSON.stringify(list.slice(0, 6)));
+  drawRecent();
+}
+
+function drawRecent() {
+  const list = JSON.parse(localStorage.getItem('reqpilot.recent') || '[]');
+  const buttons = list.map(r => {
+    const b = el('button', { type: 'button', title: r.id }, r.id.slice(0, 8) + '… · ' + r.label + ' · ' + r.at.slice(0, 16).replace('T', ' '));
+    b.disabled = busy;
+    b.addEventListener('click', () => { $('openId').value = r.id; openById(r.id); });
+    return b;
+  });
+  $('recent').replaceChildren(...(list.length ? [el('span', { class: 'muted' }, 'Opened in this browser (UTC):'), ...buttons] : []));
+}
+
+// ---------- Report ----------
+
+const STEPS = [
+  ['Request', () => focus('sec-request')],
+  ['SQL requirements', () => openTab('Sources', 'src-sql')],
+  ['RAG chunks', () => openTab('Sources', 'src-rag')],
+  ['Four agents', () => focus('sec-flow')],
+  ['Handoff', () => focus('agents')],
+  ['Stories & criteria', () => openTab('Requirements')],
+  ['Given-When-Then', () => openTab('Test scenarios')],
+  ['Source references', () => openTab('Sources', 'src-facts')],
+  ['Traceability', () => openTab('Traceability')],
+  ['Quality Reviewer', () => openTab('Quality review')],
+  ['Report status', () => focus('sec-status')],
+  ['Markdown', () => openTab('Markdown')]
+];
+
+function focus(id) {
+  const target = $(id);
+  if (!target) return;
+  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  target.classList.remove('flash');
+  void target.offsetWidth;
+  target.classList.add('flash');
+}
+
+function drawSteps() {
+  $('steps').replaceChildren(...STEPS.map(([name, go], i) => {
+    const b = el('button', { type: 'button' }, el('b', {}, i + 1), name);
+    b.addEventListener('click', () => { b.classList.add('seen'); go(); });
+    return b;
+  }));
 }
 
 function renderReport(report) {
@@ -216,54 +569,52 @@ function renderReport(report) {
   for (const s of report.sourceContext.additionalSources) sourceIndex[s.id] = s.text;
   for (const f of report.sourceContext.confirmedFacts) sourceIndex[f.id] = f.statement;
 
-  renderOverview(report);
-  const tabs = [
-    ['Requirements', report.generatedRequirements.acceptanceCriteria.length + ' criteria', () => requirementsPanel(report)],
-    ['Quality gate', report.qualityGate.issues.length + ' issues', () => gatePanel(report)],
-    ['Traceability', report.traceability.metrics.acceptanceCriteria + ' criteria', () => traceabilityPanel(report)],
-    ['Quality review', report.qualityReview.status === 'COMPLETED' ? report.qualityReview.summary.issues + ' issues' : 'unavailable', () => reviewPanel(report)],
-    ['Open questions', report.openItems.clarificationQuestions.length + report.openItems.technicalQuestions.length, () => openItemsPanel(report)],
-    ['Test scenarios', report.testSpecification.testScenarios.length, () => scenariosPanel(report)],
-    ['Risks & edge cases', report.testSpecification.technicalRisks.length + report.testSpecification.edgeCases.length, () => risksPanel(report)],
-    ['Sources', report.sourceContext.confirmedFacts.length + ' facts', () => sourcesPanel(report)]
-  ];
-  const nav = document.getElementById('tabs');
-  const panels = document.getElementById('panels');
-  nav.replaceChildren();
-  panels.replaceChildren();
-  tabs.forEach(([name, count, render], index) => {
-    const panel = el('div', { class: index === 0 ? '' : 'hidden' }, render());
-    const tab = el('button', { class: 'tab' + (index === 0 ? ' active' : ''), type: 'button' }, name, el('span', { class: 'count' }, '(' + count + ')'));
-    tab.addEventListener('click', () => {
-      nav.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-      panels.childNodes.forEach(p => p.classList.add('hidden'));
-      tab.classList.add('active');
-      panel.classList.remove('hidden');
-    });
-    nav.append(tab);
-    panels.append(panel);
-  });
-  document.getElementById('report').classList.remove('hidden');
-  document.getElementById('download').classList.remove('hidden');
-  document.getElementById('overview').scrollIntoView({ behavior: 'smooth' });
+  drawSteps();
+  renderStatus(report);
+  renderKpis(report);
+  renderTabs(report);
+  $('report').classList.remove('hidden');
 }
 
-function renderOverview(report) {
+function renderStatus(report) {
+  const issues = report.qualityGate.issues;
+  const count = category => issues.filter(i => i.category === category).length;
+  const order = ['REVISION_REQUIRED', 'NEEDS_CLARIFICATION', 'READY_FOR_REVIEW'];
+  const reached = order.indexOf(report.status);
+  const rules = [
+    ['Structurally unusable → execution FAILED, no report', count('STRUCTURE'), 'FAILED'],
+    ['Correctable artifact defects → REVISION REQUIRED', count('ARTIFACT_QUALITY'), 'REVISION_REQUIRED'],
+    ['Open business decisions or missing review → NEEDS CLARIFICATION', count('BUSINESS_DECISION') + count('REVIEW_MISSING'), 'NEEDS_CLARIFICATION'],
+    ['Otherwise → READY FOR REVIEW', null, 'READY_FOR_REVIEW']
+  ];
+  const blocking = report.qualityGate.unresolvedQuestions.filter(q => q.blocking).length;
+  $('sec-status').replaceChildren(
+    el('h2', {}, 'Report status ', el('span', { class: 'muted' }, '– decided by Java rules, not by the model')),
+    el('div', { class: 'status-grid' },
+      el('div', {},
+        el('span', { class: 'status-badge ' + report.status }, words(report.status).toUpperCase()),
+        el('p', {}, report.statusNote),
+        el('p', { class: 'muted' }, blocking + ' blocking unresolved question(s) · ' + issues.length + ' quality-gate issue(s) · '
+          + 'every status still requires human review.')),
+      el('div', {},
+        el('div', { class: 'muted' }, 'Rules, checked top to bottom; the first that applies decides:'),
+        el('ol', { class: 'ladder' }, rules.map(([text, n, status], i) => el('li', {
+            class: status === report.status ? 'hit' : (i === 0 || order.indexOf(status) < reached ? 'passed' : '') },
+          el('span', { class: 'dot' }), el('span', {}, text), n === null ? el('span') : chip(n + ' issue' + (n === 1 ? '' : 's'), n ? 'warn' : 'plain')))))));
+}
+
+function renderKpis(report) {
   const g = report.generatedRequirements, t = report.testSpecification, o = report.openItems, c = report.coverage;
   const total = Math.max(c.acceptanceCriteria, 1);
   const uncovered = c.uncoveredCriterionIds.length;
   const highRisks = t.technicalRisks.filter(r => r.severity === 'HIGH').length;
   const pending = t.testScenarios.filter(s => s.pending).length;
-  const totalMs = report.stages.reduce((sum, s) => sum + s.durationMs, 0);
   const p = report.sourceContext.project;
   const kpi = (value, label, extra) => el('div', { class: 'kpi' }, el('b', {}, value), el('span', {}, label), extra || null);
-  document.getElementById('overview').replaceChildren(
-    el('h2', {}, p.projectName + ' · ' + p.featureAreaName),
-    el('div', { class: 'banner' + ({ READY_FOR_REVIEW: ' ok', REVISION_REQUIRED: ' error' }[report.status] || '') },
-      el('b', {}, report.status.replaceAll('_', ' ') + ': '), report.statusNote),
+  $('sec-kpis').replaceChildren(
+    el('h2', {}, p.projectName + ' · ' + p.featureAreaName, el('span', { class: 'muted' }, '  “' + report.request.featureBrief + '”')),
     el('div', { class: 'kpis' },
-      kpi(g.businessRequirements.length + ' / ' + g.userStories.length + ' / ' + c.acceptanceCriteria,
-        'business requirements / stories / criteria'),
+      kpi(g.businessRequirements.length + ' / ' + g.userStories.length + ' / ' + c.acceptanceCriteria, 'business requirements / stories / criteria'),
       kpi(c.coveredByScenarios + ' of ' + c.acceptanceCriteria, 'criteria covered by test scenarios',
         el('div', { class: 'coverage-bar', title: c.coveredByScenarios + ' covered, ' + c.blocked + ' blocked, ' + uncovered + ' uncovered' },
           el('div', { style: 'width:' + (100 * c.coveredByScenarios / total) + '%;background:var(--ok)' }),
@@ -277,12 +628,72 @@ function renderOverview(report) {
         ? kpi(report.qualityReview.summary.issues, 'review issues (' + report.qualityReview.summary.critical + ' critical, '
           + report.qualityReview.summary.major + ' major)')
         : kpi('–', 'quality review unavailable')),
-    el('div', { class: 'meta' },
-      el('span', {}, 'Analysis ' + report.analysisId),
-      el('span', {}, report.stages.map(s => s.stage.replace('_', ' ').toLowerCase() + ' ' + seconds(s.durationMs)).join(' · ')
-        + ' · total ' + seconds(totalMs)),
-      el('span', {}, report.sourceContext.existingRequirements.length + ' of ' + report.sourceContext.sourcesGivenToAgents
-        + ' existing requirements cited')));
+    el('div', { class: 'actions' },
+      button('Download JSON', () => download(JSON.stringify(report, null, 2), 'application/json', 'engineering-report-' + report.analysisId + '.json')),
+      button('Download Markdown', async () => download(await markdown(report.analysisId), 'text/markdown', 'engineering-report-' + report.analysisId + '.md'))));
+}
+
+function button(text, onClick) {
+  const b = el('button', { type: 'button', class: 'secondary' }, text);
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function download(content, type, name) {
+  const link = el('a', { href: URL.createObjectURL(new Blob([content], { type })), download: name });
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+async function markdown(id) {
+  const response = await fetch('/api/v1/analyses/' + id + '/report/markdown', { headers: { 'Accept': 'text/markdown' } });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.text();
+}
+
+let tabApi = null;
+
+function renderTabs(report) {
+  const o = report.openItems, t = report.testSpecification;
+  const tabs = [
+    ['Requirements', report.generatedRequirements.acceptanceCriteria.length + ' criteria', () => requirementsPanel(report)],
+    ['Test scenarios', t.testScenarios.length, () => scenariosPanel(report)],
+    ['Traceability', report.traceability.metrics.acceptanceCriteria + ' criteria', () => traceabilityPanel(report)],
+    ['Quality review', report.qualityReview.status === 'COMPLETED' ? report.qualityReview.summary.issues + ' issues' : 'unavailable', () => reviewPanel(report)],
+    ['Quality gate', report.qualityGate.issues.length + ' issues', () => gatePanel(report)],
+    ['Open questions', o.clarificationQuestions.length + o.technicalQuestions.length, () => openItemsPanel(report)],
+    ['Risks & edge cases', t.technicalRisks.length + t.edgeCases.length, () => risksPanel(report)],
+    ['Sources', report.sourceContext.existingRequirements.length + report.sourceContext.additionalSources.length, () => sourcesPanel(report)],
+    ['Markdown', 'export', () => markdownPanel(report)]
+  ];
+  const nav = $('tabs'), panels = $('panels');
+  nav.replaceChildren();
+  panels.replaceChildren();
+  const byName = {};
+  tabs.forEach(([name, count, render], index) => {
+    const panel = el('div', { class: index === 0 ? '' : 'hidden' }, render());
+    const tab = el('button', { class: 'tab' + (index === 0 ? ' active' : ''), type: 'button' }, name, el('span', { class: 'count' }, '(' + count + ')'));
+    const activate = () => {
+      nav.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      panels.childNodes.forEach(p => p.classList.add('hidden'));
+      tab.classList.add('active');
+      panel.classList.remove('hidden');
+      // a panel that loads data when it is first shown (Markdown) sets onshow on its root element
+      const content = panel.firstElementChild;
+      if (content && content.onshow) content.onshow();
+    };
+    tab.addEventListener('click', activate);
+    byName[name] = { activate, panel };
+    nav.append(tab);
+    panels.append(panel);
+  });
+  tabApi = byName;
+}
+
+function openTab(name, anchor) {
+  if (!tabApi || !tabApi[name]) return;
+  tabApi[name].activate();
+  focus(anchor || 'sec-tabs');
 }
 
 function refs(list) {
@@ -311,6 +722,10 @@ function criterionStatus(ac) {
   return ac.testScenarioIds.length ? chip('covered', 'ok') : chip('uncovered', 'bad');
 }
 
+function itemList(items, render) {
+  return items.length ? items.map(i => el('div', { class: 'item' }, render(i))) : el('p', { class: 'empty' }, 'None.');
+}
+
 function requirementsPanel(report) {
   const g = report.generatedRequirements;
   const items = g.businessRequirements.map(br => el('div', { class: 'br' },
@@ -328,45 +743,18 @@ function requirementsPanel(report) {
     el('tbody', {}, g.scopeBoundaries.map(s => el('tr', {},
       el('td', {}, chip(s.kind === 'IN_SCOPE' ? 'in scope' : 'out of scope', s.kind === 'IN_SCOPE' ? 'ok' : 'plain')),
       el('td', {}, s.description), el('td', {}, grounding(s.grounding))))))] : [];
-  return [items, scope];
-}
-
-function itemList(items, render) {
-  return items.length ? items.map(i => el('div', { class: 'item' }, render(i))) : el('p', { class: 'empty' }, 'None.');
-}
-
-function openItemsPanel(report) {
-  const o = report.openItems;
-  const blockedBy = q => o.blockedCriteria.filter(b => b.questionIds.includes(q)).map(b => b.acceptanceCriterionId);
-  return [
-    el('h3', {}, 'Questions for the business'),
-    itemList(o.clarificationQuestions, q => [
-      el('div', {}, el('span', { class: 'id' }, q.id), el('b', {}, q.question)),
-      el('div', { class: 'why' }, q.rationale),
-      el('div', { class: 'refs' }, blockedBy(q.id).length ? chip('blocks ' + ids(blockedBy(q.id)), 'warn') : null, refs(q.relatedSources))]),
-    el('h3', {}, 'Technical questions'),
-    itemList(o.technicalQuestions, q => [
-      el('div', {}, el('span', { class: 'id' }, q.id), el('b', {}, q.question)),
-      el('div', { class: 'why' }, q.rationale), el('div', { class: 'refs' }, refs(q.relatedCriterionIds))]),
-    el('div', { class: 'grid2' },
-      el('div', {}, el('h3', {}, 'Assumptions (not confirmed)'), itemList(o.assumptions, a => [
-        el('div', {}, el('span', { class: 'id' }, a.id), a.statement),
-        el('div', { class: 'why' }, a.rationale), el('div', { class: 'refs' }, refs(a.basedOn))])),
-      el('div', {}, el('h3', {}, 'Knowledge gaps'), itemList(o.knowledgeGaps, k => [
-        el('div', {}, el('span', { class: 'id' }, k.id), k.description), el('div', { class: 'refs' }, refs(k.relatedSources))]))),
-    o.unaddressedFactIds.length ? el('p', { class: 'muted' }, 'Confirmed facts no requirement uses: ' + ids(o.unaddressedFactIds)) : null
-  ];
+  return [el('p', { class: 'muted' }, 'Generated by the Business Analyst. “Grounded” items cite confirmed facts or sources; “proposed” items are suggestions to confirm.'), items, scope];
 }
 
 function scenariosPanel(report) {
   const scenarios = report.testSpecification.testScenarios;
   if (!scenarios.length) return el('p', { class: 'empty' }, 'None.');
-  return [el('p', { class: 'muted' }, 'Specified, not executed. Pending scenarios wait for a business decision.'),
+  return [el('p', { class: 'muted' }, 'Specified by the Technical & QA Agent, not executed. Pending scenarios wait for a business decision.'),
     el('table', {},
-      el('thead', {}, el('tr', {}, el('th', {}, 'Scenario'), el('th', {}, 'Steps'), el('th', {}, 'Criterion'))),
+      el('thead', {}, el('tr', {}, el('th', {}, 'Scenario'), el('th', {}, 'Given / When / Then'), el('th', {}, 'Criterion'))),
       el('tbody', {}, scenarios.map(s => el('tr', {},
         el('td', {}, el('div', {}, el('span', { class: 'id' }, s.id), el('b', {}, s.title)),
-          el('div', { class: 'refs' }, chip(s.type.toLowerCase().replace('_', ' '), 'plain'),
+          el('div', { class: 'refs' }, chip(words(s.type), 'plain'),
             s.pending ? chip('pending ' + ids(s.pendingQuestionIds), 'warn') : null)),
         el('td', {}, gwt(s.given, s.when, s.then)),
         el('td', {}, refs([s.acceptanceCriterionId]))))))];
@@ -399,15 +787,38 @@ function gatePanel(report) {
   return [
     el('p', { class: 'muted' }, g.note),
     itemList(g.issues, i => [
-      el('div', {}, chip(String(i.category || i.code).replaceAll('_', ' ').toLowerCase(), category[i.category] || 'plain'),
+      el('div', {}, chip(words(i.category || i.code), category[i.category] || 'plain'),
         chip(i.origin === 'DETERMINISTIC' ? 'Java check' : 'Quality Reviewer', 'info'), i.message),
       el('div', { class: 'refs' }, refs(i.artifactIds))]),
     el('h3', {}, 'Unresolved questions'),
     itemList(g.unresolvedQuestions, q => [
-      el('div', {}, el('span', { class: 'id' }, q.id), chip(q.kind.toLowerCase(), 'plain'),
+      el('div', {}, el('span', { class: 'id' }, q.id), chip(words(q.kind), 'plain'),
         q.blocking ? chip('blocking', 'warn') : chip('not blocking', 'plain')),
       el('div', { class: 'refs' }, q.blockedCriterionIds.length ? chip('blocks ' + ids(q.blockedCriterionIds), 'warn') : null,
         refs(q.reviewIssueIds))])
+  ];
+}
+
+function openItemsPanel(report) {
+  const o = report.openItems;
+  const blockedBy = q => o.blockedCriteria.filter(b => b.questionIds.includes(q)).map(b => b.acceptanceCriterionId);
+  return [
+    el('h3', {}, 'Questions for the business'),
+    itemList(o.clarificationQuestions, q => [
+      el('div', {}, el('span', { class: 'id' }, q.id), el('b', {}, q.question)),
+      el('div', { class: 'why' }, q.rationale),
+      el('div', { class: 'refs' }, blockedBy(q.id).length ? chip('blocks ' + ids(blockedBy(q.id)), 'warn') : null, refs(q.relatedSources))]),
+    el('h3', {}, 'Technical questions'),
+    itemList(o.technicalQuestions, q => [
+      el('div', {}, el('span', { class: 'id' }, q.id), el('b', {}, q.question)),
+      el('div', { class: 'why' }, q.rationale), el('div', { class: 'refs' }, refs(q.relatedCriterionIds))]),
+    el('div', { class: 'grid2' },
+      el('div', {}, el('h3', {}, 'Assumptions (not confirmed)'), itemList(o.assumptions, a => [
+        el('div', {}, el('span', { class: 'id' }, a.id), a.statement),
+        el('div', { class: 'why' }, a.rationale), el('div', { class: 'refs' }, refs(a.basedOn))])),
+      el('div', {}, el('h3', {}, 'Knowledge gaps'), itemList(o.knowledgeGaps, k => [
+        el('div', {}, el('span', { class: 'id' }, k.id), k.description), el('div', { class: 'refs' }, refs(k.relatedSources))]))),
+    o.unaddressedFactIds.length ? el('p', { class: 'muted' }, 'Confirmed facts no requirement uses: ' + ids(o.unaddressedFactIds)) : null
   ];
 }
 
@@ -415,18 +826,20 @@ function traceabilityPanel(report) {
   const t = report.traceability, m = t.metrics;
   const state = { COVERED: 'ok', BLOCKED: 'warn', UNCOVERED: 'bad' };
   return [
+    el('p', { class: 'muted' }, 'Requirements Traceability Matrix, computed in Java: business requirement → story → criterion → test scenarios → facts and sources.'),
     el('div', { class: 'kpis' },
       el('div', { class: 'kpi' }, el('b', {}, m.acceptanceCriteria), el('span', {}, 'acceptance criteria')),
       el('div', { class: 'kpi' }, el('b', {}, ratio(m.linkedToTestScenarios)), el('span', {}, 'linked to test scenarios')),
       el('div', { class: 'kpi' }, el('b', {}, ratio(m.blockedByOpenDecisions)), el('span', {}, 'blocked by open decisions')),
       el('div', { class: 'kpi' }, el('b', {}, ratio(m.testableCoverage)), el('span', {}, 'testable criteria covered')),
       el('div', { class: 'kpi' }, el('b', {}, ratio(m.confirmedFactsWithSourceReferences)), el('span', {}, 'confirmed facts with source references'))),
+    el('h3', {}, 'Matrix'),
     el('table', {},
       el('thead', {}, el('tr', {}, ['Requirement', 'Story', 'Criterion', 'State', 'Scenarios', 'Blocking', 'Evidence', 'Review'].map(h => el('th', {}, h)))),
       el('tbody', {}, t.rows.map(r => el('tr', {},
         el('td', {}, r.businessRequirementId || '–'), el('td', {}, r.userStoryId || '–'),
         el('td', {}, el('span', { class: 'id' }, r.acceptanceCriterionId)),
-        el('td', {}, chip(r.state.toLowerCase(), state[r.state] || 'plain')),
+        el('td', {}, chip(words(r.state), state[r.state] || 'plain')),
         el('td', {}, refs(r.testScenarioIds), r.pendingTestScenarioIds.length ? chip('pending ' + ids(r.pendingTestScenarioIds), 'warn') : null),
         el('td', {}, refs(r.blockingQuestionIds)),
         el('td', {}, refs(r.factIds), refs(r.sourceIds)),
@@ -439,15 +852,15 @@ function reviewPanel(report) {
   const severity = { CRITICAL: 'bad', MAJOR: 'warn', MINOR: 'plain' };
   if (r.status !== 'COMPLETED') {
     return el('div', { class: 'banner' }, el('b', {}, 'Quality review unavailable: '), r.unavailableReason,
-      '. The generated content was not reviewed.',
+      '. The reviewer is advisory: the report is complete, but it needs clarification (run the analysis again).',
       r.violations.length ? el('ul', {}, r.violations.map(v => el('li', {}, v))) : null);
   }
   return [
-    el('p', { class: 'muted' }, 'AI assessment by the Quality Reviewer. It does not change the generated items and does not set the report status.'),
+    el('p', { class: 'muted' }, 'AI assessment by the Quality Reviewer. It refers to existing ids only, does not change the generated items and does not set the report status.'),
     itemList(r.issues, i => [
       el('div', {}, chip(i.severity, severity[i.severity] || 'plain'),
         chip(i.kind === 'ARTIFACT_DEFECT' ? 'defect' : 'business decision', i.kind === 'ARTIFACT_DEFECT' ? 'bad' : 'info'),
-        chip(i.dimension.replaceAll('_', ' ').toLowerCase(), 'plain'), el('span', { class: 'id' }, i.id), i.explanation),
+        chip(words(i.dimension), 'plain'), el('span', { class: 'id' }, i.id), i.explanation),
       el('div', { class: 'why' }, 'Recommended: ' + i.recommendedAction),
       el('div', { class: 'refs' }, refs(i.affectedArtifactIds), refs(i.supportingSources), refs(i.questionIds))]),
     el('h3', {}, 'Unresolved questions raised by the review'),
@@ -460,21 +873,62 @@ function reviewPanel(report) {
 
 function sourcesPanel(report) {
   const s = report.sourceContext;
+  const cited = current ? current.citedIds : new Set();
+  const citedChip = id => cited.has(id) ? chip('cited', 'ok') : chip('not cited', 'plain');
+  const chunks = s.additionalSources.filter(a => a.type === 'DOCUMENT_CHUNK');
+  const others = s.additionalSources.filter(a => a.type !== 'DOCUMENT_CHUNK');
   return [
-    el('p', { class: 'muted' }, 'Read from PostgreSQL, not generated. Confirmed facts are checked by Java against a verbatim excerpt of a confirmed source.'),
-    el('h3', {}, 'Confirmed facts'),
+    el('p', { class: 'muted' }, 'Everything the agents received. Read from the database, not generated. '
+      + 'Only CONFIRMED sources can support a confirmed fact; DRAFT stories are context, not decided rules.'),
+    el('div', { class: 'source-head', id: 'src-facts' }, el('h3', {}, 'Confirmed facts'), chip('verbatim excerpt checked by Java', 'ok')),
     itemList(s.confirmedFacts, f => [
       el('div', {}, el('span', { class: 'id' }, f.id), f.statement),
-      f.sources.map(r => el('div', { class: 'excerpt' }, r.sourceId + ': "' + (r.excerpt || '') + '"'))]),
-    el('h3', {}, 'Existing requirements cited (' + s.existingRequirements.length + ' of ' + s.sourcesGivenToAgents + ' sources)'),
-    el('table', {}, el('tbody', {}, s.existingRequirements.map(r => el('tr', {},
+      f.sources.map(r => el('div', { class: 'excerpt' }, el('span', { class: 'ref', title: sourceIndex[r.sourceId] || r.sourceId }, r.sourceId),
+        '“' + (r.excerpt || '') + '”'))]),
+    el('div', { class: 'source-head', id: 'src-sql' }, el('h3', {}, 'Existing requirements'), chip('PostgreSQL · SQL', 'sql'),
+      el('span', { class: 'muted' }, s.existingRequirements.length + ' given to the agents, ' + s.existingRequirements.filter(r => cited.has(r.id)).length + ' cited')),
+    el('table', {}, el('tbody', {}, s.existingRequirements.map(r => el('tr', { class: cited.has(r.id) ? '' : 'dim' },
       el('td', {}, el('span', { class: 'id' }, r.id)),
-      el('td', {}, chip(r.status.toLowerCase(), r.status === 'CONFIRMED' ? 'ok' : 'plain')),
-      el('td', {}, r.title ? el('b', {}, r.title + ' ') : null, r.text))))),
-    s.additionalSources.length ? [el('h3', {}, 'Other sources'), itemList(s.additionalSources, a => [
+      el('td', {}, chip(words(r.status), r.status === 'CONFIRMED' ? 'ok' : 'warn'), chip(r.type === 'USER_STORY' ? 'story' : 'criterion', 'plain')),
+      el('td', {}, r.title ? el('b', {}, r.title + ' ') : null, r.text),
+      el('td', {}, citedChip(r.id)))))),
+    el('div', { class: 'source-head', id: 'src-rag' }, el('h3', {}, 'Knowledge chunks'), chip('pgvector · RAG', 'rag'),
+      el('span', { class: 'muted' }, chunks.length + ' most similar to the brief, ' + chunks.filter(r => cited.has(r.id)).length + ' cited')),
+    chunks.length ? el('table', {}, el('tbody', {}, chunks.map(a => el('tr', { class: cited.has(a.id) ? '' : 'dim' },
+      el('td', {}, el('span', { class: 'id' }, a.id)),
+      el('td', {}, chip(a.confirmed ? 'confirmed' : 'unconfirmed', a.confirmed ? 'ok' : 'warn')),
+      el('td', {}, a.title ? el('b', {}, a.title) : null,
+        el('details', {}, el('summary', {}, a.text.length > 160 ? a.text.slice(0, 160) + '…' : a.text), el('div', {}, a.text))),
+      el('td', {}, citedChip(a.id))))))
+      : el('p', { class: 'empty' }, 'No knowledge chunks were retrieved. Was the knowledge base ingested (reqpilot.knowledge.demo.ingest-on-startup=true)?'),
+    others.length ? [el('h3', {}, 'Other sources'), itemList(others, a => [
       el('div', {}, el('span', { class: 'id' }, a.id), chip(a.confirmed ? 'confirmed' : 'unconfirmed', a.confirmed ? 'ok' : 'plain'), a.text)])] : null
   ];
 }
+
+function markdownPanel(report) {
+  const url = '/api/v1/analyses/' + report.analysisId + '/report/markdown';
+  const pre = el('pre', { class: 'md' }, 'Loading…');
+  const box = el('div', {},
+    el('p', { class: 'muted' }, 'GET ' + url + ' · rendered by Java from the stored JSON report, without an LLM. Paste it into Confluence, Jira or a pull request.'),
+    el('div', { class: 'actions' }, el('a', { href: url, target: '_blank', rel: 'noopener' }, 'Open raw Markdown in a new tab')),
+    pre);
+  let loaded = false;
+  box.onshow = async () => {
+    if (loaded) return;
+    loaded = true;
+    try { pre.textContent = await markdown(report.analysisId); }
+    catch (e) { pre.textContent = 'Could not load the Markdown export: ' + e.message; loaded = false; }
+  };
+  return box;
+}
+
+// ---------- Start ----------
+
+resetFlow('Ready. Enter a brief and press Analyse, or open a stored analysis.');
+drawRecent();
+const startId = idFromHash();
+if (startId) { $('openId').value = startId; openById(startId); }
 </script>
 </body>
 </html>
