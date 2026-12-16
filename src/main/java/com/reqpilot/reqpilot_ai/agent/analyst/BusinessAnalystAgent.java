@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.reqpilot.reqpilot_ai.agent.Agent;
+import com.reqpilot.reqpilot_ai.agent.AgentModels;
 import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
 import com.reqpilot.reqpilot_ai.agent.PromptData;
 import com.reqpilot.reqpilot_ai.agent.PromptTemplate;
@@ -12,6 +13,7 @@ import com.reqpilot.reqpilot_ai.agent.RequirementContext;
 import com.reqpilot.reqpilot_ai.agent.RequirementSpecification;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmPrompt;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -42,10 +44,14 @@ public class BusinessAnalystAgent implements Agent<RequirementContext, Requireme
 
 	private final LlmGateway llmGateway;
 
+	/** Chat model of this agent ({@code reqpilot.agents.models.*}); {@code null} = the default model. */
+	private final @Nullable String model;
+
 	private final PromptTemplate template = PromptTemplate.load(PROMPT_VERSION);
 
-	public BusinessAnalystAgent(LlmGateway llmGateway) {
+	public BusinessAnalystAgent(LlmGateway llmGateway, AgentModels models) {
 		this.llmGateway = llmGateway;
+		this.model = models.businessAnalyst();
 	}
 
 	@Override
@@ -57,7 +63,7 @@ public class BusinessAnalystAgent implements Agent<RequirementContext, Requireme
 	public RequirementSpecification execute(RequirementContext context) {
 		LlmPrompt prompt = render(context);
 		long started = System.nanoTime();
-		BusinessAnalystResponse response = llmGateway.generateStructured(prompt, BusinessAnalystResponse.class);
+		BusinessAnalystResponse response = llmGateway.generateStructured(prompt.withModel(model), BusinessAnalystResponse.class);
 		long durationMs = (System.nanoTime() - started) / 1_000_000;
 
 		BusinessAnalystOutputMapper.Result result = switch (BusinessAnalystOutputMapper.map(response, context)) {

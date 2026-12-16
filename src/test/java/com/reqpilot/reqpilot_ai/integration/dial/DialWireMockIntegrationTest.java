@@ -96,6 +96,42 @@ class DialWireMockIntegrationTest {
 	}
 
 	@Test
+	void sendsAPromptWithAnotherModelToThatDeploymentAndTheNextDefaultPromptToTheDefault() {
+		String otherPath = "/openai/deployments/gemini-3.8-flash/chat/completions";
+		dial.stubFor(post(urlPathEqualTo(otherPath)).willReturn(okJson(chatCompletion("other"))));
+		dial.stubFor(post(urlPathEqualTo(CHAT_PATH)).willReturn(okJson(chatCompletion("default"))));
+
+		String other = llmGateway.generateText(LlmPrompt.of("Be brief.", "ping").withModel("gemini-3.8-flash"));
+		String byDefault = llmGateway.generateText(LlmPrompt.of("Be brief.", "ping"));
+
+		assertThat(other).isEqualTo("other");
+		assertThat(byDefault).isEqualTo("default");
+		// the same contract as the default deployment: api-version and Api-Key come from the copied defaults
+		dial.verify(1, postRequestedFor(urlPathEqualTo(otherPath))
+			.withQueryParam("api-version", equalTo("2024-10-21"))
+			.withHeader("Api-Key", equalTo("test-key"))
+			.withHeader("Authorization", absent())
+			.withRequestBody(matchingJsonPath("$.model", equalTo("gemini-3.8-flash")))
+			.withRequestBody(matchingJsonPath("$.messages[1].content", equalTo("ping"))));
+		dial.verify(1, postRequestedFor(urlPathEqualTo(CHAT_PATH))
+			.withRequestBody(matchingJsonPath("$.model", equalTo("anthropic.claude-sonnet-5-5"))));
+	}
+
+	@Test
+	void sendsStructuredPromptsOfAnAgentModelToThatDeployment(CapturedOutput output) {
+		String otherPath = "/openai/deployments/gpt-6.2-sol-2026-11-17/chat/completions";
+		dial.stubFor(post(urlPathEqualTo(otherPath))
+			.willReturn(okJson(chatCompletion("{\\\"country\\\":\\\"France\\\",\\\"city\\\":\\\"Paris\\\"}"))));
+
+		Capital capital = llmGateway.generateStructured(
+				LlmPrompt.of("Capital of France?").withModel("gpt-6.2-sol-2026-11-17"), Capital.class);
+
+		assertThat(capital).isEqualTo(new Capital("France", "Paris"));
+		dial.verify(1, postRequestedFor(urlPathEqualTo(otherPath)));
+		assertThat(output).contains("DIAL chat call started: deployment gpt-6.2-sol-2026-11-17");
+	}
+
+	@Test
 	void mapsStructuredJsonAnswerToRecord() {
 		dial.stubFor(post(urlPathEqualTo(CHAT_PATH))
 			.willReturn(okJson(chatCompletion("{\\\"country\\\":\\\"France\\\",\\\"city\\\":\\\"Paris\\\"}"))));

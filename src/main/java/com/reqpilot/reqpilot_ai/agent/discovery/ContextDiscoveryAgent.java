@@ -8,6 +8,7 @@ import java.util.Set;
 
 import com.reqpilot.reqpilot_ai.agent.AdditionalContextProvider;
 import com.reqpilot.reqpilot_ai.agent.Agent;
+import com.reqpilot.reqpilot_ai.agent.AgentModels;
 import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
 import com.reqpilot.reqpilot_ai.agent.AnalysisRequest;
 import com.reqpilot.reqpilot_ai.agent.ContextSource;
@@ -17,6 +18,7 @@ import com.reqpilot.reqpilot_ai.requirement.ProjectRequirements;
 import com.reqpilot.reqpilot_ai.requirement.RequirementCatalog;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmGateway;
 import com.reqpilot.reqpilot_ai.shared.llm.LlmPrompt;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,15 +52,19 @@ public class ContextDiscoveryAgent implements Agent<AnalysisRequest, Requirement
 
 	private final LlmGateway llmGateway;
 
+	/** Chat model of this agent ({@code reqpilot.agents.models.*}); {@code null} = the default model. */
+	private final @Nullable String model;
+
 	private final ObjectProvider<AdditionalContextProvider> additionalContextProviders;
 
 	private final ContextDiscoveryPrompt prompt = new ContextDiscoveryPrompt();
 
 	public ContextDiscoveryAgent(RequirementCatalog catalog, LlmGateway llmGateway,
-			ObjectProvider<AdditionalContextProvider> additionalContextProviders) {
+			ObjectProvider<AdditionalContextProvider> additionalContextProviders, AgentModels models) {
 		this.catalog = catalog;
 		this.llmGateway = llmGateway;
 		this.additionalContextProviders = additionalContextProviders;
+		this.model = models.contextDiscovery();
 	}
 
 	@Override
@@ -81,7 +87,7 @@ public class ContextDiscoveryAgent implements Agent<AnalysisRequest, Requirement
 
 		LlmPrompt llmPrompt = prompt.render(request, project, sources);
 		long started = System.nanoTime();
-		ContextDiscoveryResponse response = llmGateway.generateStructured(llmPrompt, ContextDiscoveryResponse.class);
+		ContextDiscoveryResponse response = llmGateway.generateStructured(llmPrompt.withModel(model), ContextDiscoveryResponse.class);
 		long durationMs = (System.nanoTime() - started) / 1_000_000;
 
 		ContextDiscoveryOutputMapper.Result result = switch (ContextDiscoveryOutputMapper.map(response, sources)) {

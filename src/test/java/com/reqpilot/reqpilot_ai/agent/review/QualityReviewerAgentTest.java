@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 
+import com.reqpilot.reqpilot_ai.agent.AgentModels;
 import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
 import com.reqpilot.reqpilot_ai.agent.QualityDimension;
 import com.reqpilot.reqpilot_ai.agent.QualityIssue;
@@ -37,7 +38,7 @@ class QualityReviewerAgentTest {
 
 	private final LlmGateway llmGateway = mock(LlmGateway.class);
 
-	private final QualityReviewerAgent agent = new QualityReviewerAgent(llmGateway);
+	private final QualityReviewerAgent agent = new QualityReviewerAgent(llmGateway, AgentModels.DEFAULT);
 
 	private final TechnicalSpecification technical = QualityReviewFixtures.technicalSpecificationWithDocument();
 

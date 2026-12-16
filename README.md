@@ -45,7 +45,8 @@ Spring Web MVC · JdbcClient · PostgreSQL 17 + pgvector (`pgvector/pgvector:0.8
 springdoc OpenAPI / Swagger UI · Actuator + Micrometer · JUnit 5, Mockito, WireMock, Testcontainers · Maven.
 
 Models (through DIAL): chat `anthropic.claude-sonnet-5-5` (primary, configurable with
-`DIAL_CHAT_MODEL`), embeddings `text-embedding-3-small-1` (1536 dimensions).
+`DIAL_CHAT_MODEL`), embeddings `text-embedding-3-small-1` (1536 dimensions). Each agent can use its
+own chat model: `reqpilot.agents.models.*` in `src/main/resources/application.yaml` (see below).
 
 ## Setup (Windows, IntelliJ IDEA)
 
@@ -71,6 +72,7 @@ Flyway creates the whole schema (including pgvector) at application startup.
 | `DIAL_BASE_URL` | yes | DIAL host root, e.g. `https://dial.example.com` (without `/openai`) |
 | `DIAL_API_KEY` | yes | DIAL API key (`Api-Key` header) |
 | `DIAL_CHAT_MODEL` | no | Chat deployment, default `anthropic.claude-sonnet-5-5` |
+| `DIAL_CONTEXT_DISCOVERY_MODEL`, `DIAL_BUSINESS_ANALYST_MODEL`, `DIAL_TECHNICAL_QA_MODEL`, `DIAL_QUALITY_REVIEWER_MODEL` | no | Chat deployment of one agent; default `DIAL_CHAT_MODEL` |
 | `DIAL_EMBEDDING_MODEL` | no | Embedding deployment, default `text-embedding-3-small-1` (must produce 1536 dimensions) |
 | `REQPILOT_DB_URL` / `REQPILOT_DB_USERNAME` / `REQPILOT_DB_PASSWORD` | when Compose support is off | Datasource; otherwise Spring Boot takes it from the running Compose container |
 | `DIAL_LIVE_TESTS` | no | `true` enables the live DIAL tests (real requests, real cost) |
@@ -86,6 +88,28 @@ configurations containing secrets.
 $env:DIAL_BASE_URL = "<DIAL host root>"
 $env:DIAL_API_KEY  = "<your key>"
 ```
+
+### Chat model per agent
+
+Every agent uses the default chat model unless `application.yaml` says otherwise. Replace a value to
+give one agent another DIAL deployment (or set its environment variable from the table above):
+
+```yaml
+reqpilot:
+  agents:
+    models:
+      context-discovery: ${DIAL_CONTEXT_DISCOVERY_MODEL:${spring.ai.openai.chat.model}}
+      business-analyst: ${DIAL_BUSINESS_ANALYST_MODEL:${spring.ai.openai.chat.model}}
+      technical-qa: ${DIAL_TECHNICAL_QA_MODEL:${spring.ai.openai.chat.model}}
+      quality-reviewer: gpt-6.2-sol-2026-11-17     # example: a different model for the reviewer
+```
+
+A value is a deployment name (letters, digits and `. _ : @ -`); an invalid one stops the startup.
+A change needs a restart. The startup log shows the effective models
+(`Agent chat models: context-discovery=…`), every DIAL call logs its deployment, and each stored run
+records the model per stage (`GET /api/v1/analyses/{id}` → `stages[].usage.models`; the demo page
+shows it on each agent). The deployment must exist on the DIAL host and the key must have access to
+it (otherwise `502 AI service access denied`).
 
 ### 3. Demo data and knowledge base (first start)
 
@@ -165,5 +189,6 @@ The 3-5 minute script is in [docs/demo-script.md](docs/demo-script.md). Demo req
 - **Evaluation:** the golden dataset has eight cases; results are not statistically significant and
   depend on the model version. No measured results are published yet (see
   [docs/evaluation-results.md](docs/evaluation-results.md)).
-- **Model comparison** (e.g. `gpt-6.2-sol-2026-11-17`, `gemini-3.8-flash`) is possible by setting
-  `DIAL_CHAT_MODEL`, but has not been run; prompts were tuned with the primary model only.
+- **Model comparison** (e.g. `gpt-6.2-sol-2026-11-17`, `gemini-3.8-flash`), for all agents
+  (`DIAL_CHAT_MODEL`) or per agent (`reqpilot.agents.models.*`), is possible but has not been run;
+  prompts were tuned with the primary model only, and other models may break the JSON contract more often.

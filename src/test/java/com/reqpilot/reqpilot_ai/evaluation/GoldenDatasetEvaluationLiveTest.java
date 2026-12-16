@@ -10,10 +10,12 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 
 import com.reqpilot.reqpilot_ai.TestcontainersConfiguration;
+import com.reqpilot.reqpilot_ai.agent.AgentModels;
 import com.reqpilot.reqpilot_ai.analysis.AnalysisFailedException;
 import com.reqpilot.reqpilot_ai.analysis.ExecutionStatus;
 import com.reqpilot.reqpilot_ai.evaluation.GoldenDataset.GoldenCase;
@@ -73,12 +75,15 @@ class GoldenDatasetEvaluationLiveTest {
 	@Value("${spring.ai.openai.chat.model}")
 	private String chatModel;
 
+	@Autowired
+	private AgentModels agentModels;
+
 	@Test
 	void evaluatesTheGoldenDataset() throws IOException {
 		demoDataset.load();
 		DemoKnowledgeBase.ingest(ingestion);
 		String runId = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC).format(Instant.now())
-				+ "-" + chatModel.replaceAll("[^A-Za-z0-9.-]", "_");
+				+ "-" + chatModel.replaceAll("[^A-Za-z0-9.-]", "_") + (modelsLabel().equals(chatModel) ? "" : "-mixed");
 		Path reports = OUTPUT.resolve(runId);
 		Files.createDirectories(reports);
 
@@ -94,7 +99,7 @@ class GoldenDatasetEvaluationLiveTest {
 		}
 		finally {
 			// written even if the run stops early: the cases already paid for are never lost
-			EvaluationSummary summary = EvaluationSummary.of(chatModel, scores);
+			EvaluationSummary summary = EvaluationSummary.of(modelsLabel(), scores);
 			EvaluationResultWriter.write(OUTPUT, runId, summary, scores);
 			log.info("Evaluation {} ({} cases) written to {}: {}", runId, scores.size(), OUTPUT.toAbsolutePath(),
 					summary.targets());
@@ -138,6 +143,20 @@ class GoldenDatasetEvaluationLiveTest {
 					MarkdownReportRenderer.render(analyses.report(id, ReportDetail.FULL)), StandardCharsets.UTF_8);
 		}
 		return EvaluationScorer.score(goldenCase, analyses.run(id), report);
+	}
+
+	/** The default chat model, or the model of every agent when they differ (reqpilot.agents.models.*). */
+	private String modelsLabel() {
+		var models = new LinkedHashMap<String, String>();
+		models.put("context-discovery", effective(agentModels.contextDiscovery()));
+		models.put("business-analyst", effective(agentModels.businessAnalyst()));
+		models.put("technical-qa", effective(agentModels.technicalQa()));
+		models.put("quality-reviewer", effective(agentModels.qualityReviewer()));
+		return models.values().stream().allMatch(chatModel::equals) ? chatModel : models.toString();
+	}
+
+	private String effective(@Nullable String model) {
+		return model == null ? chatModel : model;
 	}
 
 }

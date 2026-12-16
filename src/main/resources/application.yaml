@@ -88,6 +88,18 @@ logging:
     correlation: "[%X{analysisId:--} %X{agent:--}] "
 
 reqpilot:
+  # Chat model of each agent: a DIAL deployment name (letters, digits and . _ : @ -). Replace a value
+  # to give that agent another model, e.g. "quality-reviewer: gpt-6.2-sol-2026-11-17", or set the
+  # environment variable. Empty = the default chat model (spring.ai.openai.chat.model above).
+  # Read at startup (a restart applies a change); the startup log line "Agent chat models: ..."
+  # shows the effective models, and every analysis run stores the model used per stage.
+  agents:
+    models:
+      context-discovery: ${DIAL_CONTEXT_DISCOVERY_MODEL:${spring.ai.openai.chat.model}}
+      business-analyst: ${DIAL_BUSINESS_ANALYST_MODEL:${spring.ai.openai.chat.model}}
+      technical-qa: ${DIAL_TECHNICAL_QA_MODEL:${spring.ai.openai.chat.model}}
+      quality-reviewer: ${DIAL_QUALITY_REVIEWER_MODEL:${spring.ai.openai.chat.model}}
+
   # Knowledge base (RAG): Markdown documents chunked, embedded through DIAL and stored in pgvector.
   # See docs/local-development.md, section "Knowledge base ingestion".
   knowledge:

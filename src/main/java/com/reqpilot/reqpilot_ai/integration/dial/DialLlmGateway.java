@@ -22,8 +22,10 @@ import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.converter.BeanOutputConverter;
+import org.springframework.ai.openai.OpenAiChatOptions;
 
 /**
  * {@link LlmGateway} backed by Spring AI's {@link ChatModel} configured for DIAL.
@@ -58,20 +60,21 @@ class DialLlmGateway implements LlmGateway {
 		this.host = host;
 	}
 
-	/** For tests that do not care about the target in logs. */
+	/** For tests that do not care about the deployment in logs. */
 	DialLlmGateway(ChatModel chatModel) {
 		this(chatModel, "test-deployment", "test-host");
 	}
 
 	@Override
 	public String generateText(LlmPrompt prompt) {
-		return call(prompt.systemInstruction(), prompt.userMessage());
+		return call(prompt.systemInstruction(), prompt.userMessage(), prompt.model());
 	}
 
 	@Override
 	public <T> T generateStructured(LlmPrompt prompt, Class<T> responseType) {
 		var converter = new BeanOutputConverter<>(responseType);
-		String answer = call(prompt.systemInstruction(), prompt.userMessage() + "\n\n" + converter.getFormat());
+		String answer = call(prompt.systemInstruction(), prompt.userMessage() + "\n\n" + converter.getFormat(),
+				prompt.model());
 		T result;
 		try {
 			result = converter.convert(answer);
@@ -87,7 +90,13 @@ class DialLlmGateway implements LlmGateway {
 		return result;
 	}
 
-	private String call(@Nullable String systemInstruction, String userMessage) {
+	/**
+	 * @param model chat model of this call (DIAL deployment); {@code null} = the configured default deployment
+	 */
+	private String call(@Nullable String systemInstruction, String userMessage, @Nullable String model) {
+		String target = model == null ? deployment : model;
+		// the default deployment needs no per-call options: the request is exactly as configured
+		boolean otherModel = !target.equals(deployment);
 		List<Message> messages = new ArrayList<>(2);
 		if (systemInstruction != null) {
 			messages.add(new SystemMessage(systemInstruction));
@@ -95,29 +104,29 @@ class DialLlmGateway implements LlmGateway {
 		messages.add(new UserMessage(userMessage));
 
 		int requestChars = userMessage.length() + (systemInstruction == null ? 0 : systemInstruction.length());
-		log.info("DIAL chat call started: deployment {} at {} ({} request chars)", deployment, host, requestChars);
+		log.info("DIAL chat call started: deployment {} at {} ({} request chars)", target, host, requestChars);
 		long start = System.nanoTime();
 		ChatResponse response;
 		try {
-			response = chatModel.call(new Prompt(messages));
+			response = chatModel.call(otherModel ? new Prompt(messages, optionsFor(target)) : new Prompt(messages));
 		}
 		catch (RuntimeException ex) {
 			long elapsedMs = elapsedMs(start);
 			String cause = ProviderFailures.describe(ex);
 			Reason reason = ProviderFailures.reasonOf(ex);
-			log.warn("DIAL chat call to deployment {} at {} failed after {} ms ({}): {}", deployment, host, elapsedMs,
+			log.warn("DIAL chat call to deployment {} at {} failed after {} ms ({}): {}", target, host, elapsedMs,
 					reason, cause);
-			throw new LlmGatewayException(reason, "LLM chat request to deployment " + deployment + " at " + host
+			throw new LlmGatewayException(reason, "LLM chat request to deployment " + target + " at " + host
 					+ " failed after " + elapsedMs + " ms (" + cause + ")");
 		}
 		String answer = textOf(response);
 		if (answer == null || answer.isBlank()) {
-			log.warn("DIAL chat call to deployment {} returned an empty response after {} ms", deployment,
+			log.warn("DIAL chat call to deployment {} returned an empty response after {} ms", target,
 					elapsedMs(start));
 			throw new LlmGatewayException(Reason.INVALID_RESPONSE, "LLM returned an empty response");
 		}
 		log.info("DIAL chat call completed in {} ms ({} response chars)", elapsedMs(start), answer.length());
-		recordUsage(response);
+		recordUsage(response, target);
 		return answer;
 	}
 
@@ -126,9 +135,10 @@ class DialLlmGateway implements LlmGateway {
 	 * an {@link EmptyUsage}, zero prompt tokens or other missing values are reported as unknown
 	 * ({@code null}), never as 0.
 	 */
-	private void recordUsage(ChatResponse response) {
+	private void recordUsage(ChatResponse response, String requestedDeployment) {
 		ChatResponseMetadata metadata = response.getMetadata();
-		String model = metadata == null || metadata.getModel() == null || metadata.getModel().isBlank() ? deployment
+		String model = metadata == null || metadata.getModel() == null || metadata.getModel().isBlank()
+				? requestedDeployment
 				: metadata.getModel();
 		Usage usage = metadata == null ? null : metadata.getUsage();
 		// A real call always uses prompt tokens: 0 means the provider sent no usage (DefaultUsage stores
@@ -143,6 +153,19 @@ class DialLlmGateway implements LlmGateway {
 		// Usage.getTotalTokens() counts a missing value as 0: only trust it when both parts are known
 		Integer total = prompt != null && completion != null ? usage.getTotalTokens() : null;
 		LlmUsageMeter.recordChatCall(model, prompt, completion, total);
+	}
+
+	/**
+	 * The default options of the chat model with another model. Spring AI uses the options of a
+	 * prompt instead of the defaults (it does not merge them), so the defaults are copied and only
+	 * the model changes. In Microsoft Foundry mode (DIAL) the deployment name takes precedence over
+	 * the model in the request, so both are set; the client puts it into the URL path
+	 * ({@code /openai/deployments/{model}/chat/completions}).
+	 */
+	private ChatOptions optionsFor(String model) {
+		OpenAiChatOptions.Builder builder = chatModel.getDefaultOptions() instanceof OpenAiChatOptions defaults
+				? defaults.mutate() : OpenAiChatOptions.builder();
+		return builder.model(model).deploymentName(model).build();
 	}
 
 	private static long elapsedMs(long startNanos) {

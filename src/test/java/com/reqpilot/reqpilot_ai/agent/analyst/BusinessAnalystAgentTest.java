@@ -12,6 +12,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import java.util.ArrayList;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
 
+import com.reqpilot.reqpilot_ai.agent.AgentModels;
 import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
 import com.reqpilot.reqpilot_ai.agent.AnalysisRequest;
 import com.reqpilot.reqpilot_ai.agent.Assumption;
@@ -46,7 +48,7 @@ class BusinessAnalystAgentTest {
 
 	private final LlmGateway llmGateway = mock(LlmGateway.class);
 
-	private final BusinessAnalystAgent agent = new BusinessAnalystAgent(llmGateway);
+	private final BusinessAnalystAgent agent = new BusinessAnalystAgent(llmGateway, AgentModels.DEFAULT);
 
 	@Test
 	void mapsTheModelOutputToARequirementSpecification() {
@@ -64,6 +66,20 @@ class BusinessAnalystAgentTest {
 			.isEqualTo("Given a guest at checkout, when they open the loyalty section, then they are asked to create an account.");
 		assertThat(spec.scopeBoundaries()).extracting(ScopeBoundary::kind)
 			.containsExactly(ScopeBoundary.Kind.IN_SCOPE, ScopeBoundary.Kind.OUT_OF_SCOPE);
+	}
+
+	@Test
+	void sendsThePromptToItsConfiguredModelOrToTheDefault() {
+		var configured = new BusinessAnalystAgent(llmGateway,
+				new AgentModels("cd-model", "ba-model", "qa-model", "review-model"));
+		given(llmGateway.generateStructured(any(), eq(BusinessAnalystResponse.class))).willReturn(validAnswer());
+
+		configured.execute(CONTEXT);
+		agent.execute(CONTEXT);
+
+		ArgumentCaptor<LlmPrompt> captor = ArgumentCaptor.forClass(LlmPrompt.class);
+		verify(llmGateway, times(2)).generateStructured(captor.capture(), eq(BusinessAnalystResponse.class));
+		assertThat(captor.getAllValues()).extracting(LlmPrompt::model).containsExactly("ba-model", null);
 	}
 
 	@Test

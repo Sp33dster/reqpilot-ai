@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
+import com.reqpilot.reqpilot_ai.agent.AgentModels;
 import com.reqpilot.reqpilot_ai.agent.AgentOutputValidationException;
 import com.reqpilot.reqpilot_ai.agent.BlockedCriterion;
 import com.reqpilot.reqpilot_ai.agent.BusinessRequirement;
@@ -40,7 +41,7 @@ class TechnicalQaAgentTest {
 
 	private final LlmGateway llmGateway = mock(LlmGateway.class);
 
-	private final TechnicalQaAgent agent = new TechnicalQaAgent(llmGateway);
+	private final TechnicalQaAgent agent = new TechnicalQaAgent(llmGateway, AgentModels.DEFAULT);
 
 	@Test
 	void mapsTestScenariosLinkedToAcceptanceCriteria() {
